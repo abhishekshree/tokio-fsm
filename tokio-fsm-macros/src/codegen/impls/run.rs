@@ -4,7 +4,7 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::Error;
 
-use crate::validation::{FsmStructure, HandlerReturnKind};
+use crate::validation::{FsmStructure, HandlerKind, HandlerReturnKind};
 
 pub fn render_run(fsm: &FsmStructure) -> syn::Result<TokenStream> {
     let command_enum_name = fsm.command_enum_ident();
@@ -88,154 +88,145 @@ fn build_event_arms(fsm: &FsmStructure) -> syn::Result<Vec<TokenStream>> {
     let state_enum = fsm.state_enum_ident();
 
     for handler in &fsm.handlers {
-        if let Some(ref event) = handler.event {
-            let event_name = event.name();
-            let event_name_str = event_name.to_string();
-            let method_name = &handler.method.sig.ident;
-            let targets = handler.targets.as_ref().ok_or_else(|| {
-                Error::new_spanned(
-                    &handler.method.sig.ident,
-                    "Internal macro error: missing parsed targets for event handler",
-                )
-            })?;
+        let HandlerKind::Event {
+            event,
+            targets,
+            return_kind,
+            source_states,
+        } = &handler.kind
+        else {
+            continue;
+        };
 
-            let (payload_pattern, payload_call) = if event.payload_type().is_some() {
-                (quote! { (payload) }, quote! { (payload) })
-            } else {
-                (quote! {}, quote! { () })
-            };
+        let event_name = event.name();
+        let event_name_str = event_name.to_string();
+        let method_name = &handler.method.sig.ident;
 
-            let return_kind = handler.return_kind.ok_or_else(|| {
-                Error::new_spanned(
-                    &handler.method.sig.ident,
-                    "Internal macro error: missing parsed return kind for event handler",
-                )
-            })?;
+        let (payload_pattern, payload_call) = if event.payload_type().is_some() {
+            (quote! { (payload) }, quote! { (payload) })
+        } else {
+            (quote! {}, quote! { () })
+        };
 
-            let arm_inner = match return_kind {
-                HandlerReturnKind::Unit => {
-                    let target_state = targets.static_target().ok_or_else(|| {
-                        Error::new_spanned(
-                            &handler.method.sig.ident,
-                            "Internal macro error: expected static target",
-                        )
-                    })?;
-                    let target_state = target_state.as_ref();
-                    quote! {
-                        ::tokio_fsm::tokio::select! {
-                            _ = token.cancelled() => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                                return Ok(self.context);
-                                }
-                            result = self.#method_name #payload_call => result,
-                        };
-                        let state = self.apply_transition_and_notify(#state_enum::#target_state, &state_tx, #event_name_str);
-                        let _ = reply.send(Ok(state));
-                    }
+        let arm_inner = match return_kind {
+            HandlerReturnKind::Unit => {
+                let target_state = targets.static_target().ok_or_else(|| {
+                    Error::new_spanned(
+                        &handler.method.sig.ident,
+                        "Internal macro error: expected static target",
+                    )
+                })?;
+                quote! {
+                    ::tokio_fsm::tokio::select! {
+                        _ = token.cancelled() => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                            return Ok(self.context);
+                            }
+                        result = self.#method_name #payload_call => result,
+                    };
+                    let state = self.apply_transition_and_notify(#state_enum::#target_state, &state_tx, #event_name_str);
+                    let _ = reply.send(Ok(state));
                 }
-                HandlerReturnKind::ResultUnit => {
-                    let target_state = targets.static_target().ok_or_else(|| {
-                        Error::new_spanned(
-                            &handler.method.sig.ident,
-                            "Internal macro error: expected static target",
-                        )
-                    })?;
-                    let target_state = target_state.as_ref();
-                    quote! {
-                        let result = ::tokio_fsm::tokio::select! {
-                            _ = token.cancelled() => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                                return Ok(self.context);
-                            }
-                            result = self.#method_name #payload_call => result,
-                        };
-                        match result {
-                            Ok(()) => {
-                                let state = self.apply_transition_and_notify(#state_enum::#target_state, &state_tx, #event_name_str);
-                                let _ = reply.send(Ok(state));
-                            }
-                            Err(error) => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
-                                return Err(error);
-                            }
-                        }
-                    }
-                }
-                HandlerReturnKind::Transition => {
-                    let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
-                        Error::new_spanned(
-                            &handler.method.sig.ident,
-                            "Internal macro error: expected dynamic targets",
-                        )
-                    })?;
-                    let allowed_targets: Vec<_> =
-                        allowed_targets.iter().map(|state| state.as_ref()).collect();
-                    quote! {
-                        let transition = ::tokio_fsm::tokio::select! {
-                            _ = token.cancelled() => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                                return Ok(self.context);
-                            }
-                            result = self.#method_name #payload_call => result,
-                        };
-                        let next = transition.into_state();
-                        match next {
-                            #(#state_enum::#allowed_targets)|* => {
-                                let state = self.apply_transition_and_notify(next, &state_tx, #event_name_str);
-                                let _ = reply.send(Ok(state));
-                            }
-                            state => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
-                            }
-                        }
-                    }
-                }
-                HandlerReturnKind::ResultTransitionError => {
-                    let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
-                        Error::new_spanned(
-                            &handler.method.sig.ident,
-                            "Internal macro error: expected dynamic targets",
-                        )
-                    })?;
-                    let allowed_targets: Vec<_> =
-                        allowed_targets.iter().map(|state| state.as_ref()).collect();
-                    quote! {
-                        let result = ::tokio_fsm::tokio::select! {
-                            _ = token.cancelled() => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                                return Ok(self.context);
-                            }
-                            result = self.#method_name #payload_call => result,
-                        };
-                        match result {
-                            Ok(transition) => {
-                                let next = transition.into_state();
-                                match next {
-                                    #(#state_enum::#allowed_targets)|* => {
-                                        let state = self.apply_transition_and_notify(next, &state_tx, #event_name_str);
-                                        let _ = reply.send(Ok(state));
-                                    }
-                                    state => {
-                                        let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
-                                    }
-                                }
-                            }
-                            Err(error) => {
-                                let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
-                                return Err(error);
-                            }
-                        }
-                    }
-                }
-            };
-
-            for source_state in &handler.source_states {
-                arms.push(quote! {
-                    (#state_enum::#source_state, #event_enum::#event_name #payload_pattern) => {
-                        #arm_inner
-                    }
-                });
             }
+            HandlerReturnKind::ResultUnit => {
+                let target_state = targets.static_target().ok_or_else(|| {
+                    Error::new_spanned(
+                        &handler.method.sig.ident,
+                        "Internal macro error: expected static target",
+                    )
+                })?;
+                quote! {
+                    let result = ::tokio_fsm::tokio::select! {
+                        _ = token.cancelled() => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                            return Ok(self.context);
+                        }
+                        result = self.#method_name #payload_call => result,
+                    };
+                    match result {
+                        Ok(()) => {
+                            let state = self.apply_transition_and_notify(#state_enum::#target_state, &state_tx, #event_name_str);
+                            let _ = reply.send(Ok(state));
+                        }
+                        Err(error) => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+            HandlerReturnKind::Transition => {
+                let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
+                    Error::new_spanned(
+                        &handler.method.sig.ident,
+                        "Internal macro error: expected dynamic targets",
+                    )
+                })?;
+                let allowed_targets: Vec<_> = allowed_targets.iter().collect();
+                quote! {
+                    let transition = ::tokio_fsm::tokio::select! {
+                        _ = token.cancelled() => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                            return Ok(self.context);
+                        }
+                        result = self.#method_name #payload_call => result,
+                    };
+                    let next = transition.into_state();
+                    match next {
+                        #(#state_enum::#allowed_targets)|* => {
+                            let state = self.apply_transition_and_notify(next, &state_tx, #event_name_str);
+                            let _ = reply.send(Ok(state));
+                        }
+                        state => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
+                        }
+                    }
+                }
+            }
+            HandlerReturnKind::ResultTransitionError => {
+                let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
+                    Error::new_spanned(
+                        &handler.method.sig.ident,
+                        "Internal macro error: expected dynamic targets",
+                    )
+                })?;
+                let allowed_targets: Vec<_> = allowed_targets.iter().collect();
+                quote! {
+                    let result = ::tokio_fsm::tokio::select! {
+                        _ = token.cancelled() => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                            return Ok(self.context);
+                        }
+                        result = self.#method_name #payload_call => result,
+                    };
+                    match result {
+                        Ok(transition) => {
+                            let next = transition.into_state();
+                            match next {
+                                #(#state_enum::#allowed_targets)|* => {
+                                    let state = self.apply_transition_and_notify(next, &state_tx, #event_name_str);
+                                    let _ = reply.send(Ok(state));
+                                }
+                                state => {
+                                    let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
+                            return Err(error);
+                        }
+                    }
+                }
+            }
+        };
+
+        for source_state in source_states {
+            arms.push(quote! {
+                (#state_enum::#source_state, #event_enum::#event_name #payload_pattern) => {
+                    #arm_inner
+                }
+            });
         }
     }
 

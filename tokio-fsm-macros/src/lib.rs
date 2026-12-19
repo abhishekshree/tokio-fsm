@@ -95,9 +95,6 @@ pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 fn generate_fsm(args: attrs::FsmArgs, input: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
-    // 1. Parse + Validate
     let fsm = validation::FsmStructure::parse(args, &input)?;
-
-    // 2. Generate code
     codegen::generate(&fsm, &input)
 }

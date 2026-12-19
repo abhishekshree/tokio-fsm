@@ -1,7 +1,7 @@
 use syn::{Error, FnArg, GenericArgument, ImplItem, ItemImpl, PathArguments, ReturnType, Type};
 
 use super::types::{
-    EventSpec, FsmStructure, Handler, HandlerReturnKind, State, StateName, TransitionTargets,
+    EventSpec, FsmStructure, Handler, HandlerKind, HandlerReturnKind, TransitionTargets,
 };
 use crate::attrs;
 
@@ -17,23 +17,18 @@ impl Handler {
 
         let mut event: Option<EventSpec> = None;
         let mut source_states = Vec::new();
-        let mut target_names: Option<Vec<StateName>> = None;
+        let mut target_names: Option<Vec<syn::Ident>> = None;
 
-        // Parse attributes
         for attr in &method.attrs {
             if attr.path().is_ident("on") {
                 let on_attr = attrs::OnAttr::parse(attr)?;
-                let payload_type = if method.sig.inputs.len() > 1 {
-                    if let FnArg::Typed(pat_type) = &method.sig.inputs[1] {
-                        Some((*pat_type.ty).clone())
-                    } else {
-                        None
-                    }
-                } else {
-                    None
+                let payload_type = match method.sig.inputs.get(1) {
+                    Some(FnArg::Typed(pat_type)) => Some((*pat_type.ty).clone()),
+                    _ => None,
                 };
-                // Multiple #[on(...)] attributes are allowed for multi-state handlers
-                if source_states.iter().any(|state| state == &on_attr.state) {
+                // Multiple #[on(...)] attributes are allowed for multi-state
+                // handlers.
+                if source_states.contains(&on_attr.state) {
                     return Err(Error::new_spanned(
                         attr,
                         format!(
@@ -43,7 +38,7 @@ impl Handler {
                     ));
                 }
                 source_states.push(on_attr.state);
-                if let Some(ref existing_event) = event {
+                if let Some(existing_event) = &event {
                     if existing_event.name() != &on_attr.event {
                         return Err(Error::new_spanned(
                             &on_attr.event,
@@ -61,10 +56,8 @@ impl Handler {
                 if let Some(existing_targets) = &target_names {
                     let next_states: Vec<_> =
                         on_attr.next.iter().map(ToString::to_string).collect();
-                    let existing_states: Vec<_> = existing_targets
-                        .iter()
-                        .map(|state| state.as_ref().to_string())
-                        .collect();
+                    let existing_states: Vec<_> =
+                        existing_targets.iter().map(ToString::to_string).collect();
                     if next_states != existing_states {
                         return Err(Error::new_spanned(
                             attr,
@@ -72,7 +65,7 @@ impl Handler {
                         ));
                     }
                 } else {
-                    target_names = Some(on_attr.next.into_iter().map(StateName::from).collect());
+                    target_names = Some(on_attr.next);
                 }
             } else if attr.path().is_ident("on_timeout") || attr.path().is_ident("state_timeout") {
                 return Err(Error::new_spanned(
@@ -82,52 +75,47 @@ impl Handler {
             }
         }
 
-        let (targets, return_kind) = if event.is_some() {
-            let return_kind = parse_handler_return(&method.sig.output)?;
-            let target_names = target_names.ok_or_else(|| {
-                Error::new_spanned(
-                    &method.sig.ident,
-                    "Internal macro error: missing parsed target states for event handler",
-                )
-            })?;
-            let targets = parse_transition_targets(return_kind, target_names, &method.sig.ident)?;
-            (Some(targets), Some(return_kind))
-        } else {
-            (None, None)
+        let kind = match event {
+            Some(event) => {
+                let return_kind = parse_handler_return(&method.sig.output)?;
+                let target_names = target_names.ok_or_else(|| {
+                    Error::new_spanned(
+                        &method.sig.ident,
+                        "Internal macro error: missing parsed target states for event handler",
+                    )
+                })?;
+                let targets =
+                    parse_transition_targets(return_kind, target_names, &method.sig.ident)?;
+                HandlerKind::Event {
+                    event,
+                    targets,
+                    return_kind,
+                    source_states,
+                }
+            }
+            None => HandlerKind::Method,
         };
 
         Ok(Self {
             method: method.clone(),
-            event,
-            targets,
-            return_kind,
-            source_states,
+            kind,
         })
     }
 }
 
 fn parse_transition_targets(
     return_kind: HandlerReturnKind,
-    target_names: Vec<StateName>,
+    target_names: Vec<syn::Ident>,
     method_name: &syn::Ident,
 ) -> syn::Result<TransitionTargets> {
     match return_kind {
-        HandlerReturnKind::Unit | HandlerReturnKind::ResultUnit => {
-            let mut targets = target_names.into_iter();
-            let Some(target) = targets.next() else {
-                return Err(Error::new_spanned(
-                    method_name,
-                    "handlers returning () or Result<(), E> must declare exactly one next state",
-                ));
-            };
-            if targets.next().is_some() {
-                return Err(Error::new_spanned(
-                    method_name,
-                    "handlers returning () or Result<(), E> must declare exactly one next state",
-                ));
-            }
-            Ok(TransitionTargets::Static(target))
-        }
+        HandlerReturnKind::Unit | HandlerReturnKind::ResultUnit => match target_names.as_slice() {
+            [target] => Ok(TransitionTargets::Static(target.clone())),
+            _ => Err(Error::new_spanned(
+                method_name,
+                "handlers returning () or Result<(), E> must declare exactly one next state",
+            )),
+        },
         HandlerReturnKind::Transition | HandlerReturnKind::ResultTransitionError => {
             Ok(TransitionTargets::Dynamic(target_names))
         }
@@ -143,43 +131,45 @@ fn parse_handler_return(output: &ReturnType) -> syn::Result<HandlerReturnKind> {
     parse_return_kind(return_type)
 }
 
+fn invalid_return_type(ty: &Type) -> Error {
+    Error::new_spanned(
+        ty,
+        "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
+    )
+}
+
 fn parse_return_kind(ty: &Type) -> syn::Result<HandlerReturnKind> {
     if matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty()) {
         return Ok(HandlerReturnKind::Unit);
     }
 
     let Type::Path(path) = ty else {
-        return Err(Error::new_spanned(
-            ty,
-            "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
-        ));
+        return Err(invalid_return_type(ty));
     };
     let Some(segment) = path.path.segments.last() else {
-        return Err(Error::new_spanned(
-            ty,
-            "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
-        ));
+        return Err(invalid_return_type(ty));
     };
 
-    match segment.ident.to_string().as_str() {
-        "Transition" => {
-            ensure_transition_state(ty)?;
-            Ok(HandlerReturnKind::Transition)
-        }
-        "Result" => parse_result_return(segment, ty),
-        _ => Err(Error::new_spanned(
-            ty,
-            "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
-        )),
+    if segment.ident == "Transition" {
+        ensure_transition_state(ty)?;
+        Ok(HandlerReturnKind::Transition)
+    } else if segment.ident == "Result" {
+        parse_result_return(segment, ty)
+    } else {
+        Err(invalid_return_type(ty))
     }
 }
 
 fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<HandlerReturnKind> {
-    let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return Err(Error::new_spanned(
+    let invalid = || {
+        Error::new_spanned(
             ty,
             "Result handlers must return Result<(), E> or Result<Transition<State>, E>",
-        ));
+        )
+    };
+
+    let PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return Err(invalid());
     };
 
     let type_args: Vec<&Type> = args
@@ -191,20 +181,17 @@ fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<Han
         })
         .collect();
 
-    if type_args.len() != 2 {
-        return Err(Error::new_spanned(
-            ty,
-            "Result handlers must return Result<(), E> or Result<Transition<State>, E>",
-        ));
-    }
+    let &[state, _error] = type_args.as_slice() else {
+        return Err(invalid());
+    };
 
-    if matches!(type_args[0], Type::Tuple(tuple) if tuple.elems.is_empty()) {
+    if matches!(state, Type::Tuple(tuple) if tuple.elems.is_empty()) {
         return Ok(HandlerReturnKind::ResultUnit);
     }
 
-    ensure_transition_state(type_args[0]).map_err(|_| {
+    ensure_transition_state(state).map_err(|_| {
         Error::new_spanned(
-            type_args[0],
+            state,
             "Result handlers must return Result<(), E> or Result<Transition<State>, E>",
         )
     })?;
@@ -212,33 +199,32 @@ fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<Han
 }
 
 fn ensure_transition_state(ty: &Type) -> syn::Result<()> {
+    let invalid = || Error::new_spanned(ty, "Expected Transition<State>");
+
     let Type::Path(path) = ty else {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
+        return Err(invalid());
     };
     let Some(segment) = path.path.segments.last() else {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
+        return Err(invalid());
     };
-
     if segment.ident != "Transition" {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
+        return Err(invalid());
     }
-
     let PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
+        return Err(invalid());
     };
 
-    let mut type_args = args.args.iter().filter_map(|arg| match arg {
-        GenericArgument::Type(inner_ty) => Some(inner_ty),
-        _ => None,
-    });
+    let type_args = args
+        .args
+        .iter()
+        .filter(|arg| matches!(arg, GenericArgument::Type(_)))
+        .count();
 
-    if type_args.next().is_none() {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
-    };
-    if type_args.next().is_some() {
-        return Err(Error::new_spanned(ty, "Expected Transition<State>"));
+    if type_args == 1 {
+        Ok(())
+    } else {
+        Err(invalid())
     }
-    Ok(())
 }
 
 impl FsmStructure {
@@ -262,7 +248,6 @@ impl FsmStructure {
 
         let initial_state = args.initial;
 
-        // Extract associated types
         let mut context_type = None;
         let mut error_type = None;
 
@@ -280,65 +265,56 @@ impl FsmStructure {
             Error::new_spanned(impl_block, "Missing associated type: type Context = ...")
         })?;
         // Infallible is the common case; only ask for `type Error` when needed.
-        let error_type = error_type.unwrap_or_else(|| syn::parse_quote!(::std::convert::Infallible));
+        let error_type =
+            error_type.unwrap_or_else(|| syn::parse_quote!(::std::convert::Infallible));
 
-        // Parse methods
         let mut handlers = Vec::new();
         let mut events: Vec<EventSpec> = Vec::new();
-        let mut state_names: Vec<syn::Ident> = Vec::new();
-
-        state_names.push(initial_state.clone());
+        let mut states: Vec<syn::Ident> = vec![initial_state.clone()];
 
         for item in &impl_block.items {
-            if let ImplItem::Fn(method) = item {
-                let handler = Handler::parse(method)?;
+            let ImplItem::Fn(method) = item else {
+                continue;
+            };
+            let handler = Handler::parse(method)?;
 
-                // Collect states from declared targets
-                if let Some(targets) = &handler.targets {
-                    for state in targets.states() {
-                        let state = state.as_ref();
-                        if !state_names.iter().any(|s| s == state) {
-                            state_names.push(state.clone());
-                        }
+            if let HandlerKind::Event {
+                event,
+                targets,
+                source_states,
+                ..
+            } = &handler.kind
+            {
+                for state in targets.states().iter().chain(source_states) {
+                    if !states.contains(state) {
+                        states.push(state.clone());
                     }
                 }
 
-                // Collect source states
-                for state in &handler.source_states {
-                    if !state_names.iter().any(|s| s == state) {
-                        state_names.push(state.clone());
-                    }
-                }
-
-                // Collect events and validate payload consistency
-                if let Some(ref event) = handler.event {
-                    if let Some(existing_event) = events
-                        .iter()
-                        .find(|existing| existing.name() == event.name())
-                    {
-                        if existing_event != event {
-                            let expected = existing_event.payload_description();
-                            let actual = event.payload_description();
-                            return Err(Error::new_spanned(
+                if let Some(existing_event) = events
+                    .iter()
+                    .find(|existing| existing.name() == event.name())
+                {
+                    if existing_event != event {
+                        let expected = existing_event.payload_description();
+                        let actual = event.payload_description();
+                        return Err(Error::new_spanned(
+                            event.name(),
+                            format!(
+                                "Event '{}' has inconsistent payload types across handlers: expected '{}', found '{}'",
                                 event.name(),
-                                format!(
-                                    "Event '{}' has inconsistent payload types across handlers: expected '{}', found '{}'",
-                                    event.name(),
-                                    expected,
-                                    actual
-                                ),
-                            ));
-                        }
-                    } else {
-                        events.push(event.clone());
+                                expected,
+                                actual
+                            ),
+                        ));
                     }
+                } else {
+                    events.push(event.clone());
                 }
-
-                handlers.push(handler);
             }
-        }
 
-        let states: Vec<State> = state_names.into_iter().map(|name| State { name }).collect();
+            handlers.push(handler);
+        }
 
         let fsm = Self {
             fsm_name,

@@ -48,7 +48,6 @@ pub(crate) fn validate_graph(
     let adj = build_adjacency(edges);
     let reachable = reachable_from(initial, &adj);
 
-    // 1. Check unreachable states
     for state in states {
         if !reachable.contains(state.as_str()) {
             diagnostics.push(GraphDiagnostic::UnreachableState {
@@ -138,10 +137,9 @@ mod tests {
 
             let states = websocket_states();
 
-            // 1. Run our optimized graph validator
             let diags = validate_graph("Disconnected", &states, &active_edges);
 
-            // 2. Run simple reference BFS reachability
+            // Reference BFS reachability to cross-check the validator.
             let mut ref_reachable = std::collections::HashSet::new();
             let mut stack = vec!["Disconnected"];
             while let Some(curr) = stack.pop() {
@@ -154,7 +152,6 @@ mod tests {
                 }
             }
 
-            // 3. Compare unreachable states
             for state in &states {
                 let is_unreachable = !ref_reachable.contains(state.as_str());
                 let reported_unreachable = diags.iter().any(|d| match d {

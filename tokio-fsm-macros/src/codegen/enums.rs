@@ -4,7 +4,7 @@ use quote::quote;
 use crate::validation::FsmStructure;
 
 pub fn render_state_enum(fsm: &FsmStructure) -> TokenStream {
-    let states: Vec<_> = fsm.states.iter().map(|s| &s.name).collect();
+    let states: Vec<_> = fsm.states.iter().collect();
     let state_enum_name = fsm.state_enum_ident();
 
     if fsm.serde {

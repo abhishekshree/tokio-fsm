@@ -1,9 +1,9 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use syn::Ident;
 
 use super::{
-    types::FsmStructure,
+    types::{FsmStructure, HandlerKind},
     validator::{GraphDiagnostic, validate_graph},
 };
 
@@ -20,7 +20,7 @@ impl FsmStructure {
 
         self.check_duplicate_handlers()?;
 
-        let states: Vec<String> = self.states.iter().map(|s| s.name.to_string()).collect();
+        let states: Vec<String> = self.states.iter().map(ToString::to_string).collect();
         let edges = self.to_edges(&state_spans)?;
         let diagnostics = validate_graph(&self.initial_state.to_string(), &states, &edges);
 
@@ -28,10 +28,9 @@ impl FsmStructure {
 
         for diagnostic in diagnostics {
             let error = self.graph_diagnostic_to_error(diagnostic, &state_spans);
-            if let Some(errors) = &mut errors {
-                errors.combine(error);
-            } else {
-                errors = Some(error);
+            match &mut errors {
+                Some(errors) => errors.combine(error),
+                None => errors = Some(error),
             }
         }
 
@@ -43,28 +42,29 @@ impl FsmStructure {
     }
 
     fn check_duplicate_handlers(&self) -> syn::Result<()> {
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeMap<(&Ident, &Ident), &Ident> = BTreeMap::new();
 
         for handler in &self.handlers {
-            let Some(event) = &handler.event else {
+            let HandlerKind::Event {
+                event,
+                source_states,
+                ..
+            } = &handler.kind
+            else {
                 continue;
             };
-            for source in &handler.source_states {
-                let key = (source, event.name());
-                #[allow(clippy::collapsible_if)]
-                if !seen.insert(key) {
-                    let (existing_handler, duplicate_handler) = self
-                        .duplicate_handlers_for(source, event.name())
-                        .expect("duplicate handler must exist");
+            let handler_name = &handler.method.sig.ident;
 
+            for source in source_states {
+                if let Some(existing) = seen.insert((source, event.name()), handler_name) {
                     return Err(syn::Error::new_spanned(
-                        duplicate_handler,
+                        handler_name,
                         format!(
                             "Duplicate handler for state '{}' and event '{}': '{}' and '{}'",
                             source,
                             event.name(),
-                            existing_handler,
-                            duplicate_handler
+                            existing,
+                            handler_name
                         ),
                     ));
                 }
@@ -77,7 +77,7 @@ impl FsmStructure {
     fn state_spans(&self) -> HashMap<String, Ident> {
         self.states
             .iter()
-            .map(|state| (state.name.to_string(), state.name.clone()))
+            .map(|state| (state.to_string(), state.clone()))
             .collect()
     }
 
@@ -85,27 +85,26 @@ impl FsmStructure {
         let mut edges = Vec::new();
 
         for handler in &self.handlers {
-            let Some(targets) = &handler.targets else {
+            let HandlerKind::Event {
+                targets,
+                source_states,
+                ..
+            } = &handler.kind
+            else {
                 continue;
             };
 
-            let target_states = targets.states();
-
-            for target in target_states {
-                let target = target.as_ref();
+            for target in targets.states() {
                 if !state_spans.contains_key(&target.to_string()) {
                     return Err(syn::Error::new_spanned(target, "Target state not found"));
                 }
 
-                for source_ident in &handler.source_states {
-                    if !state_spans.contains_key(&source_ident.to_string()) {
-                        return Err(syn::Error::new_spanned(
-                            source_ident,
-                            "Source state not found",
-                        ));
+                for source in source_states {
+                    if !state_spans.contains_key(&source.to_string()) {
+                        return Err(syn::Error::new_spanned(source, "Source state not found"));
                     }
 
-                    edges.push((source_ident.to_string(), target.to_string()));
+                    edges.push((source.to_string(), target.to_string()));
                 }
             }
         }
@@ -130,30 +129,6 @@ impl FsmStructure {
                 )
             }
         }
-    }
-
-    fn duplicate_handlers_for(&self, state: &Ident, event: &Ident) -> Option<(&Ident, &Ident)> {
-        let mut first = None;
-
-        for handler in &self.handlers {
-            let Some(handler_event) = &handler.event else {
-                continue;
-            };
-            if handler_event.name() != event {
-                continue;
-            }
-            if !handler.source_states.iter().any(|source| source == state) {
-                continue;
-            }
-
-            let handler_name = &handler.method.sig.ident;
-            if let Some(existing_handler) = first {
-                return Some((existing_handler, handler_name));
-            }
-            first = Some(handler_name);
-        }
-
-        None
     }
 }
 

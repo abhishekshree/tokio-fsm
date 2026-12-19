@@ -23,7 +23,6 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
     let fsm_name = &fsm.fsm_name;
     let original_methods = &original_impl.items;
 
-    // Generate type definitions
     let state_enum = enums::render_state_enum(fsm);
     let event_enum = enums::render_event_enum(fsm);
 
@@ -31,7 +30,6 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
     let handle_struct = structs::render_handle_struct(fsm);
     let task_struct = structs::render_task_struct(fsm);
 
-    // Generate implementations
     let spawn_impl = impls::render_spawn(fsm);
     let run_impl = impls::render_run(fsm)?;
     let fsm_private_impl = impls::render_fsm_private_helpers(fsm)?;
@@ -39,7 +37,6 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
     let task_impl = impls::render_task_impl(fsm);
     let task_drop = impls::render_task_drop(fsm);
 
-    // Strip macro attributes from original methods, remove associated types
     let cleaned_items: Vec<ImplItem> = original_methods
         .iter()
         .filter_map(|item| match item {

@@ -22,7 +22,7 @@ pub struct Counter {
 }
 
 #[fsm(initial = Idle)]
-impl JobFsm {
+impl CounterFsm {
     type Context = Counter;
 
     #[on(state = Idle, event = Start, next = Running)]
@@ -36,15 +36,15 @@ impl JobFsm {
 
 #[tokio::main]
 async fn main() {
-    let mut fsm = JobFsm::new(Counter::default());
+    let mut fsm = CounterFsm::new(Counter::default());
 
-    let state = fsm.apply(JobFsmEvent::Start).await.unwrap();
-    assert_eq!(state, JobFsmState::Running);
+    let state = fsm.apply(CounterFsmEvent::Start).await.unwrap();
+    assert_eq!(state, CounterFsmState::Running);
     assert_eq!(fsm.context().value, 1);
 }
 ```
 
-That is the whole API for a standalone machine. The macro generates `JobFsmState` and `JobFsmEvent` from your attributes, plus `JobFsmHandle` and `JobFsmTask` when you spawn it.
+That is the whole API for a standalone machine. The macro generates `CounterFsmState` and `CounterFsmEvent` from your attributes, plus `CounterFsmHandle` and `CounterFsmTask` when you spawn it.
 
 Handlers can fail. Add `type Error = MyError;` and return `Result<(), MyError>`.
 
@@ -53,10 +53,10 @@ Handlers can fail. Add `type Error = MyError;` and return `Result<(), MyError>`.
 When the machine lives behind a request handler or in a shared map, spawn it. You get a cloneable handle and a `Task` that owns the machine:
 
 ```rust,ignore
-let (handle, task) = JobFsm::spawn(Counter::default());
+let (handle, task) = CounterFsm::spawn(Counter::default());
 
-handle.apply(JobFsmEvent::Start).await.unwrap();
-assert_eq!(handle.state(), JobFsmState::Running);
+handle.apply(CounterFsmEvent::Start).await.unwrap();
+assert_eq!(handle.state(), CounterFsmState::Running);
 
 handle.shutdown();
 let context = task.await.unwrap();
@@ -70,11 +70,11 @@ When one event can lead to different states, list them in `next` and return `Tra
 
 ```rust,ignore
 #[on(state = Idle, event = Start, next = [Running, Failed])]
-async fn start(&mut self) -> Transition<JobFsmState> {
+async fn start(&mut self) -> Transition<CounterFsmState> {
     if self.context.value > 0 {
-        Transition::to(JobFsmState::Running)
+        Transition::to(CounterFsmState::Running)
     } else {
-        Transition::to(JobFsmState::Failed)
+        Transition::to(CounterFsmState::Failed)
     }
 }
 ```
@@ -88,10 +88,6 @@ The macro refuses to compile a machine that has:
 - A handler that returns a state not listed in its `next`.
 - A handler that is not `async fn`, or an event used with inconsistent payload types.
 
-## When not to use it
-
-If you have three states and one `match`, a plain enum is simpler and has no macro overhead. `tokio-fsm` earns its place when the graph is large enough that dead states, forgotten transitions, and duplicate handlers become production bugs, or when many instances of the same machine sit behind shared handles.
-
 ## Optional extras
 
 Nothing is enabled by default. Add only what you need:
@@ -103,7 +99,7 @@ Nothing is enabled by default. Add only what you need:
 - `channel_size` sets the spawned event queue capacity (default `100`).
 - `tracing = true` requires the `tracing` feature and instruments the runtime.
 - `serde = true` requires the `serde` feature and derives `Serialize`/`Deserialize` for generated states and events.
-- `JobFsm::spawn_with_token(context, token)` links the machine to a `CancellationToken` you already own.
+- `CounterFsm::spawn_with_token(context, token)` links the machine to a `CancellationToken` you already own.
 
 ## Examples
 

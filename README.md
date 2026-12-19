@@ -22,7 +22,7 @@ pub struct Counter {
 }
 
 #[fsm(initial = Idle)]
-impl CounterFsm {
+impl Job {
     type Context = Counter;
 
     #[on(state = Idle, event = Start, next = Running)]
@@ -36,15 +36,15 @@ impl CounterFsm {
 
 #[tokio::main]
 async fn main() {
-    let mut fsm = CounterFsm::new(Counter::default());
+    let mut fsm = Job::new(Counter::default());
 
-    let state = fsm.apply(CounterFsmEvent::Start).await.unwrap();
-    assert_eq!(state, CounterFsmState::Running);
+    let state = fsm.apply(JobEvent::Start).await.unwrap();
+    assert_eq!(state, JobState::Running);
     assert_eq!(fsm.context().value, 1);
 }
 ```
 
-That is the whole API for a standalone machine. The macro generates `CounterFsmState` and `CounterFsmEvent` from your attributes, plus `CounterFsmHandle` and `CounterFsmTask` when you spawn it.
+That is the whole API for a standalone machine. The macro generates `JobState` and `JobEvent` from your attributes, plus `JobHandle` and `JobTask` when you spawn it.
 
 Handlers can fail. Add `type Error = MyError;` and return `Result<(), MyError>`.
 
@@ -53,10 +53,10 @@ Handlers can fail. Add `type Error = MyError;` and return `Result<(), MyError>`.
 When the machine lives behind a request handler or in a shared map, spawn it. You get a cloneable handle and a `Task` that owns the machine:
 
 ```rust,ignore
-let (handle, task) = CounterFsm::spawn(Counter::default());
+let (handle, task) = Job::spawn(Counter::default());
 
-handle.apply(CounterFsmEvent::Start).await.unwrap();
-assert_eq!(handle.state(), CounterFsmState::Running);
+handle.apply(JobEvent::Start).await.unwrap();
+assert_eq!(handle.state(), JobState::Running);
 
 handle.shutdown();
 let context = task.await.unwrap();
@@ -70,11 +70,11 @@ When one event can lead to different states, list them in `next` and return `Tra
 
 ```rust,ignore
 #[on(state = Idle, event = Start, next = [Running, Failed])]
-async fn start(&mut self) -> Transition<CounterFsmState> {
+async fn start(&mut self) -> Transition<JobState> {
     if self.context.value > 0 {
-        Transition::to(CounterFsmState::Running)
+        Transition::to(JobState::Running)
     } else {
-        Transition::to(CounterFsmState::Failed)
+        Transition::to(JobState::Failed)
     }
 }
 ```
@@ -99,7 +99,7 @@ Nothing is enabled by default. Add only what you need:
 - `channel_size` sets the spawned event queue capacity (default `100`).
 - `tracing = true` requires the `tracing` feature and instruments the runtime.
 - `serde = true` requires the `serde` feature and derives `Serialize`/`Deserialize` for generated states and events.
-- `CounterFsm::spawn_with_token(context, token)` links the machine to a `CancellationToken` you already own.
+- `Job::spawn_with_token(context, token)` links the machine to a `CancellationToken` you already own.
 
 ## Examples
 

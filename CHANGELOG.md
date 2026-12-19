@@ -18,7 +18,7 @@ All notable user-facing changes to `tokio-fsm` will be documented in this file.
 
 ### Fixed
 - Generated code no longer emits `unreachable call` warnings when the FSM error type is `Infallible`.
-- Generated `apply_transition` no longer warns about an unused `old_state` when tracing is disabled.
+- Generated `__apply_transition` no longer warns about an unused `old_state` when tracing is disabled.
 
 ## v0.3.3 to v0.4.0
 

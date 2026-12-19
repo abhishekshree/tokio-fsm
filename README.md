@@ -139,8 +139,9 @@ The macro refuses to compile a machine that has:
 
 - A state that cannot be reached from the initial state.
 - Two handlers for the same `(state, event)`.
-- A handler that returns a state not listed in its `next`.
 - A handler that is not `async fn`, or an event used with inconsistent payload types.
+
+At runtime, a handler that returns a state outside its `next` list yields `ApplyError::InvalidTransition`.
 
 ## Optional extras
 

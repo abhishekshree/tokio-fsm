@@ -1,4 +1,4 @@
-//! Shared TokenStream builders and private FSM helper generation.
+//! Shared `TokenStream` builders and private FSM helper generation.
 
 use proc_macro2::TokenStream;
 use quote::quote;

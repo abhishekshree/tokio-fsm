@@ -34,8 +34,8 @@ mod validation;
 ///   payloads.
 /// * `WorkerFsmHandle`: A cloneable spawned-runtime handle used to interact
 ///   with the FSM (apply events, query state).
-/// * `WorkerFsmTask`: A [`Future`](std::future::Future) that must be awaited to
-///   run the FSM. Resolves to `Result<Context, TaskError<E>>`.
+/// * `WorkerFsmTask`: A [`Future`] that must be awaited to run the FSM.
+///   Resolves to `Result<Context, TaskError<E>>`.
 ///
 /// # Handlers & Attributes
 ///
@@ -98,5 +98,5 @@ pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {
 
 fn generate_fsm(args: attrs::FsmArgs, input: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
     let fsm = validation::FsmStructure::parse(args, &input)?;
-    codegen::generate(&fsm, &input)
+    Ok(codegen::generate(&fsm, &input))
 }

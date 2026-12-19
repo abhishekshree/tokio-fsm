@@ -19,7 +19,7 @@ pub mod structs;
 ///
 /// See `tokio-fsm-macros/CODEGEN.md` for contributor-oriented notes on where to
 /// edit the codegen when behavior changes.
-pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<TokenStream> {
+pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> TokenStream {
     let fsm_name = &fsm.fsm_name;
     let original_methods = &original_impl.items;
 
@@ -50,7 +50,7 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
         })
         .collect();
 
-    Ok(quote! {
+    quote! {
         #state_enum
         #event_enum
 
@@ -69,5 +69,5 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
         #handle_impl
         #task_impl
         #task_drop
-    })
+    }
 }

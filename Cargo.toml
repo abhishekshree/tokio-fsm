@@ -10,7 +10,6 @@ rust-version = "1.92"
 license = "MIT"
 authors = ["Abhishek Shree <abhishek.shree@outlook.com>"]
 repository = "https://github.com/abhishekshree/tokio-fsm"
-documentation = "https://docs.rs/tokio-fsm"
 readme = "README.md"
 
 [workspace.dependencies]

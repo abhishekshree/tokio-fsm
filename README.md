@@ -5,116 +5,109 @@
 [![CI](https://github.com/abhishekshree/tokio-fsm/actions/workflows/ci.yml/badge.svg)](https://github.com/abhishekshree/tokio-fsm/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-Compile-time validated async finite state machines for [Tokio](https://tokio.rs).
+Async state machines that read like plain Rust.
 
-`tokio-fsm` turns a standard Rust `impl` block into a state machine with generated state/event types, direct event application, an optional Tokio runtime adapter, lifecycle management, and compile-time graph validation. It removes transition boilerplate while keeping handler behavior explicit Rust code.
+Write your states, events, and `async fn` handlers on an `impl` block. `tokio-fsm` generates the types, checks the graph at compile time, and runs the handlers on Tokio. Your behavior stays ordinary Rust. The boilerplate writes itself.
 
-## Why tokio-fsm?
+## Quick start
 
-- **FSM-First API**: Apply events directly to an owned FSM, or use a spawned Tokio adapter when shared handles and state observation are useful.
-- **Async First**: All handlers are native `async fn` methods.
-- **Compile-Time Safety**: Validates state reachability and transition contracts during compilation using `petgraph`.
-- **Deterministic Lifecycle**: Explicit ownership model via a `Task` handle that ensures resources are cleaned up if the caller drops the FSM.
-
-## Quick Start
+Add `tokio-fsm` and `tokio` to your project. This is a complete machine:
 
 ```rust
 use tokio_fsm::fsm;
 
 #[derive(Debug, Default)]
-pub struct MyContext {
-    count: usize,
+pub struct Counter {
+    value: usize,
 }
 
 #[fsm(initial = Idle)]
-impl MyFsm {
-    type Context = MyContext;
-    type Error = std::convert::Infallible;
+impl JobFsm {
+    type Context = Counter;
 
     #[on(state = Idle, event = Start, next = Running)]
-    async fn handle_start(&mut self) {
-        self.context.count += 1;
+    async fn start(&mut self) {
+        self.context.value += 1;
     }
 
     #[on(state = Running, event = Stop, next = Idle)]
-    async fn handle_stop(&mut self) {
-    }
+    async fn stop(&mut self) {}
 }
 
 #[tokio::main]
 async fn main() {
-    // Direct ownership has no queue or background task.
-    let mut fsm = MyFsm::new(MyContext::default());
-    let state = fsm.apply(MyFsmEvent::Start).await.unwrap();
-    assert_eq!(state, MyFsmState::Running);
-    let context = fsm.into_context();
-    assert_eq!(context.count, 1);
+    let mut fsm = JobFsm::new(Counter::default());
 
-    // Spawning returns a Handle and a Task. The Task must be awaited or held.
-    let (handle, task) = MyFsm::spawn(MyContext::default());
-
-    // Apply resolves when the FSM processes the event.
-    let state = handle.apply(MyFsmEvent::Start).await.unwrap();
-    assert_eq!(state, MyFsmState::Running);
-    
-    // Observer state changes
-    handle.wait_for_state(MyFsmState::Running).await.unwrap();
-
-    // Cooperative shutdown
-    handle.shutdown();
-    let final_context = task.await.unwrap();
-    assert_eq!(final_context.count, 1);
+    let state = fsm.apply(JobFsmEvent::Start).await.unwrap();
+    assert_eq!(state, JobFsmState::Running);
+    assert_eq!(fsm.context().value, 1);
 }
 ```
 
-## Generated API
+That is the whole API for a standalone machine. The macro generates `JobFsmState` and `JobFsmEvent` from your attributes, plus `JobFsmHandle` and `JobFsmTask` when you spawn it.
 
-For an `impl` named `MyFsm`, the macro generates:
+Handlers can fail. Add `type Error = MyError;` and return `Result<(), MyError>`.
 
-| Type | Description |
-|------|-------------|
-| `MyFsm` | The FSM value, with `new`, `state`, `context`, `context_mut`, `into_context`, and direct `apply`. |
-| `MyFsmState` | An enum of all discovered states. |
-| `MyFsmEvent` | An enum of all discovered events and their payloads. |
-| `MyFsmHandle` | A cloneable spawned-runtime handle for applying events and querying state. |
-| `MyFsmTask` | A `Future` that drives the FSM. Resolves to `Result<Context, TaskError<E>>`. |
+## Running it as a task
 
-## Handler Return Types
+When the machine lives behind a request handler or in a shared map, spawn it. You get a cloneable handle and a `Task` that owns the machine:
 
-Handlers are `async fn` methods that define how the machine moves between states. Most handlers should declare a single `next` state and return:
+```rust,ignore
+let (handle, task) = JobFsm::spawn(Counter::default());
 
-- `()`: A simple infallible transition to the declared `next` state.
-- `Result<(), E>`: A fallible transition to the declared `next` state.
-- `Transition<MyFsmState>`: An infallible dynamic transition across states
-  listed in `next = [A, B]`.
-- `Result<Transition<MyFsmState>, E>`: Dynamic branching across states listed in `next = [A, B]`.
+handle.apply(JobFsmEvent::Start).await.unwrap();
+assert_eq!(handle.state(), JobFsmState::Running);
 
-## Lifecycle and Ownership
+handle.shutdown();
+let context = task.await.unwrap();
+```
 
-- **Task Drop**: If you drop the `MyFsmTask` handle, the FSM is aborted immediately. Spawning is marked `#[must_use]` to prevent accidental leaks.
-- **Handle Drop**: When the last `MyFsmHandle` is dropped, the internal event channel is closed. The spawned FSM exits after processing any received events.
-- **Shutdown**: Call `handle.shutdown()` to cancel the FSM's child token, then `await` the task to retrieve the final context. Cancellation can interrupt an in-flight handler future.
-- **Event Application**: `apply` resolves after the FSM processes the event. If the processed state has no handler for that event, it returns `ApplyError::Unhandled`.
+`task` is `#[must_use]`: dropping it aborts the machine. Dropping every handle closes the queue and lets the machine finish cleanly. `handle.apply` resolves once the event has been processed, so callers see the resulting state without polling.
 
-## Configuration and Attributes
+## Branching transitions
 
-- `#[fsm(initial = Idle, channel_size = 100)]`: Customize the internal command queue capacity.
-- `#[on(state = Idle, event = Start, next = Running)]`: Map an event in a source state to one or more target states.
-- `#[fsm(tracing = true)]`: Enable `tracing` instrumentation (requires `tracing` feature).
-- `#[fsm(serde = true)]`: Enable `serde` support for states and events (requires `serde` feature).
+When one event can lead to different states, list them in `next` and return `Transition::to(...)`:
 
-## Graph Validation & Safety
+```rust,ignore
+#[on(state = Idle, event = Start, next = [Running, Failed])]
+async fn start(&mut self) -> Transition<JobFsmState> {
+    if self.context.value > 0 {
+        Transition::to(JobFsmState::Running)
+    } else {
+        Transition::to(JobFsmState::Failed)
+    }
+}
+```
 
-`tokio-fsm` validates your state machine at compile time to guarantee semantic correctness. If the graph violates these rules, compilation will fail:
+## What the compiler catches
 
-1. **Initial State Validity**: The declared `initial` state must exist.
-2. **Deterministic Handlers**: Multiple handlers for the exact same `(State, Event)` pair are rejected.
-3. **Graph Reachability**: Every declared state must be reachable from the `initial` state.
+The macro refuses to compile a machine that has:
 
-Refer to the property test refer to the design here at the [validator design](tokio-fsm-macros/src/validation/validator.md)
+- A state that cannot be reached from the initial state.
+- Two handlers for the same `(state, event)`.
+- A handler that returns a state not listed in its `next`.
+- A handler that is not `async fn`, or an event used with inconsistent payload types.
+
+## When not to use it
+
+If you have three states and one `match`, a plain enum is simpler and has no macro overhead. `tokio-fsm` earns its place when the graph is large enough that dead states, forgotten transitions, and duplicate handlers become production bugs, or when many instances of the same machine sit behind shared handles.
+
+## Optional extras
+
+Nothing is enabled by default. Add only what you need:
+
+```rust,ignore
+#[fsm(initial = Idle, channel_size = 100, tracing = true, serde = true)]
+```
+
+- `channel_size` sets the spawned event queue capacity (default `100`).
+- `tracing = true` requires the `tracing` feature and instruments the runtime.
+- `serde = true` requires the `serde` feature and derives `Serialize`/`Deserialize` for generated states and events.
+- `JobFsm::spawn_with_token(context, token)` links the machine to a `CancellationToken` you already own.
+
 ## Examples
 
-For a full implementation showing Axum integration, multiple FSM instances, and error handling, see the [Axum Order Processing Example](examples/axum_fsm).
+See [`examples/axum_fsm`](examples/axum_fsm) for an order-processing service with HTTP routes and multiple machines, and [`examples/worker.rs`](examples/worker.rs) for a small job worker.
 
 ## License
 

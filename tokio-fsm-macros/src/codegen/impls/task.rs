@@ -14,8 +14,7 @@ pub fn render_task_impl(fsm: &FsmStructure) -> TokenStream {
 
             fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
                 match std::pin::Pin::new(&mut self.handle).poll(cx) {
-                    std::task::Poll::Ready(Ok(Ok(res))) => std::task::Poll::Ready(Ok(res)),
-                    std::task::Poll::Ready(Ok(Err(e))) => std::task::Poll::Ready(Err(tokio_fsm::TaskError::Fsm(e))),
+                    std::task::Poll::Ready(Ok(res)) => std::task::Poll::Ready(res.map_err(tokio_fsm::TaskError::Fsm)),
                     std::task::Poll::Ready(Err(e)) => std::task::Poll::Ready(Err(tokio_fsm::TaskError::Join(e))),
                     std::task::Poll::Pending => std::task::Poll::Pending,
                 }

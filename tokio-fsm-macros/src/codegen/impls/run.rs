@@ -43,6 +43,9 @@ pub fn render_run(fsm: &FsmStructure) -> syn::Result<TokenStream> {
     };
 
     Ok(quote! {
+        // Error arms are required for fallible handlers but uninhabited when
+        // `type Error = Infallible`, which lints as unreachable.
+        #[allow(unreachable_code, clippy::diverging_sub_expression)]
         async fn run(
             mut self,
             mut events: ::tokio_fsm::tokio::sync::mpsc::Receiver<#command_enum_name>,

@@ -66,12 +66,14 @@ mod validation;
 /// #[fsm(initial = Idle)]
 /// impl MyFsm {
 ///     type Context = MyContext;
-///     type Error = std::convert::Infallible;
 ///
 ///     #[on(state = Idle, event = Start, next = Running)]
 ///     async fn on_start(&mut self) {
 ///     }
 /// }
+///
+/// // `type Error` is optional and defaults to `std::convert::Infallible`.
+/// // Add it when handlers return `Result<_, E>`.
 /// ```
 #[proc_macro_attribute]
 pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {

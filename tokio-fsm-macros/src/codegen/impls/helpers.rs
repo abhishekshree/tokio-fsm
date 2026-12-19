@@ -26,7 +26,7 @@ pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream
         }
     } else {
         quote! {
-            let _ = event_name;
+            let _ = (event_name, old_state);
         }
     };
 
@@ -60,6 +60,7 @@ pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream
         }
 
         /// Applies an event directly to this FSM.
+        #[allow(unreachable_code, clippy::diverging_sub_expression)]
         pub async fn apply(&mut self, event: #event_enum_name) -> Result<#state_enum_name, ::tokio_fsm::ApplyError<#event_enum_name, #state_enum_name, #error_type>> {
             match (self.state, event) {
                 #(#apply_arms)*

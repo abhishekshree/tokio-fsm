@@ -2,6 +2,16 @@
 
 All notable user-facing changes to `tokio-fsm` will be documented in this file.
 
+## Unreleased
+
+### Changed
+- `type Error` is now optional on the FSM impl; it defaults to `std::convert::Infallible`.
+- README rewritten around a single quick-start path and a "when not to use it" section.
+
+### Fixed
+- Generated code no longer emits `unreachable call` warnings when the FSM error type is `Infallible`.
+- Generated `apply_transition` no longer warns about an unused `old_state` when tracing is disabled.
+
 ## v0.3.3 to v0.4.0
 
 ### Fixed

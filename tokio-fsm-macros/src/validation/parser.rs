@@ -279,9 +279,8 @@ impl FsmStructure {
         let context_type = context_type.ok_or_else(|| {
             Error::new_spanned(impl_block, "Missing associated type: type Context = ...")
         })?;
-        let error_type = error_type.ok_or_else(|| {
-            Error::new_spanned(impl_block, "Missing associated type: type Error = ...")
-        })?;
+        // Infallible is the common case; only ask for `type Error` when needed.
+        let error_type = error_type.unwrap_or_else(|| syn::parse_quote!(::std::convert::Infallible));
 
         // Parse methods
         let mut handlers = Vec::new();

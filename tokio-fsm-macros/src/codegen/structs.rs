@@ -1,12 +1,24 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use crate::validation::FsmStructure;
+use crate::{codegen::is_unit_type, validation::FsmStructure};
 
 pub fn render_fsm_struct(fsm: &FsmStructure) -> TokenStream {
     let fsm_name = &fsm.fsm_name;
     let state_enum_name = fsm.state_enum_ident();
     let context_type = &fsm.context_type;
+
+    let default_impl = if is_unit_type(context_type) {
+        quote! {
+            impl ::std::default::Default for #fsm_name {
+                fn default() -> Self {
+                    Self::new()
+                }
+            }
+        }
+    } else {
+        quote! {}
+    };
 
     quote! {
         /// The finite state machine structure.
@@ -14,6 +26,17 @@ pub fn render_fsm_struct(fsm: &FsmStructure) -> TokenStream {
             state: #state_enum_name,
             context: #context_type,
         }
+
+        // The context is omitted from the output: it does not have to implement Debug.
+        impl ::std::fmt::Debug for #fsm_name {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.debug_struct(stringify!(#fsm_name))
+                    .field("state", &self.state)
+                    .finish_non_exhaustive()
+            }
+        }
+
+        #default_impl
     }
 }
 

@@ -1,8 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use super::is_unit_type;
-use crate::validation::FsmStructure;
+use crate::{codegen::is_unit_type, validation::FsmStructure};
 
 pub fn render_spawn(fsm: &FsmStructure) -> TokenStream {
     let fsm_name = &fsm.fsm_name;

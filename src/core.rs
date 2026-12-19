@@ -137,6 +137,11 @@ pub enum ApplyError<E, S, H> {
     },
 }
 
+/// Result returned by a spawned FSM task future.
+///
+/// `T` is the final context and `E` the FSM's logical error type.
+pub type TaskResult<T, E> = Result<T, TaskError<E>>;
+
 /// Error returned while waiting for an FSM to reach a requested state.
 ///
 /// This is returned by wait helpers such as `wait_for_state` on a spawned FSM

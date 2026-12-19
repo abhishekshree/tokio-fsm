@@ -1,12 +1,20 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{ImplItem, ItemImpl};
+use syn::{ImplItem, ItemImpl, Type};
 
 use crate::validation::FsmStructure;
 
 pub mod enums;
 pub mod impls;
 pub mod structs;
+
+/// Whether `ty` is the unit tuple, which lets generated constructors omit their
+/// argument.
+// shortcut: only the literal `()` spelling is recognized, upgrade to a
+// normalized type check if unit aliases matter
+pub(crate) fn is_unit_type(ty: &Type) -> bool {
+    matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty())
+}
 
 /// Main entry point for code generation.
 /// Takes the validated FSM structure and the original impl block,

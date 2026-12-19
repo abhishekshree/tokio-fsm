@@ -28,7 +28,7 @@ pub fn render_task_impl(fsm: &FsmStructure) -> TokenStream {
         }
 
         impl ::std::future::Future for #task_name {
-            type Output = Result<#context_type, ::tokio_fsm::TaskError<#error_type>>;
+            type Output = ::tokio_fsm::TaskResult<#context_type, #error_type>;
 
             fn poll(mut self: ::std::pin::Pin<&mut Self>, cx: &mut ::std::task::Context<'_>) -> ::std::task::Poll<Self::Output> {
                 match ::std::pin::Pin::new(&mut self.handle).poll(cx) {

@@ -91,6 +91,19 @@ fn test_transition_from_state() {
     ));
 }
 
+#[test]
+fn test_generated_convenience_traits() {
+    let fsm = LifecycleFsm::default();
+    assert_eq!(fsm.state(), LifecycleFsmState::Idle);
+
+    let mut states = std::collections::HashSet::new();
+    states.insert(LifecycleFsmState::Idle);
+    states.insert(LifecycleFsmState::Running);
+    assert_eq!(states.len(), 2);
+
+    assert!(format!("{fsm:?}").contains("Idle"));
+}
+
 #[tokio::test]
 async fn test_task_abort_cancels_fsm() {
     let (_handle, task) = LifecycleFsm::spawn();
@@ -110,7 +123,7 @@ async fn test_fsm_manual_shutdown() {
 
     handle.shutdown();
 
-    let res = task.await;
+    let res: tokio_fsm::TaskResult<(), _> = task.await;
     assert!(res.is_ok(), "Task should return Ok on graceful shutdown");
 
     assert!(

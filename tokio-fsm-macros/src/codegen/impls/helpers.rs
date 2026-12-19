@@ -3,8 +3,11 @@
 use proc_macro2::TokenStream;
 use quote::quote;
 
-use super::{allowed_targets_pattern, is_unit_type, payload_binding};
-use crate::validation::{FsmStructure, HandlerDispatch, HandlerKind};
+use super::{allowed_targets_pattern, payload_binding};
+use crate::{
+    codegen::is_unit_type,
+    validation::{FsmStructure, HandlerDispatch, HandlerKind},
+};
 
 pub fn render_fsm_private_helpers(fsm: &FsmStructure<'_>) -> TokenStream {
     let fsm_name = &fsm.fsm_name;

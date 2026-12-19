@@ -2,7 +2,7 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Ident, Type};
+use syn::Ident;
 
 use crate::validation::EventSpec;
 
@@ -17,14 +17,6 @@ pub use helpers::render_fsm_private_helpers;
 pub use run::render_run;
 pub use spawn::render_spawn;
 pub use task::{render_task_drop, render_task_impl};
-
-/// Whether `ty` is the unit tuple, which lets generated constructors omit their
-/// argument.
-// shortcut: only the literal `()` spelling is recognized, upgrade to a
-// normalized type check if unit aliases matter
-fn is_unit_type(ty: &Type) -> bool {
-    matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty())
-}
 
 /// Builds the payload pattern and the handler call arguments for an event.
 fn payload_binding(event: &EventSpec) -> (TokenStream, TokenStream) {

@@ -8,6 +8,9 @@ All notable user-facing changes to `tokio-fsm` will be documented in this file.
 - `impl<T> From<T> for Transition<T>`, so a state can be converted into a transition with `.into()`.
 - `Task::abort()` and `Task::is_finished()` for controlling and observing the background FSM task.
 - `WaitError`, returned by `wait_for_state` when the FSM stops before reaching the target state.
+- `TaskResult<T, E>` alias for the spawned task future's output.
+- The generated state enum now also derives `Hash`, `PartialOrd` and `Ord`.
+- The generated FSM struct implements `Debug` (the context is omitted because it need not implement `Debug`), and unit-context machines also implement `Default`.
 
 ### Changed
 - `Transition`, `TaskError`, and `ApplyError` are now `#[non_exhaustive]`; matches outside the crate need a wildcard arm.

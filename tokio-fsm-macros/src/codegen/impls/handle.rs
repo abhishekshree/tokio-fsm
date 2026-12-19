@@ -14,7 +14,7 @@ pub fn render_handle_impl(fsm: &FsmStructure) -> TokenStream {
         impl #handle_name {
             /// Applies an event and waits until the FSM processes it.
             pub async fn apply(&self, event: #event_enum_name) -> Result<#state_enum_name, ::tokio_fsm::ApplyError<#event_enum_name, #state_enum_name, #error_type>> {
-                let (reply, response) = ::tokio_fsm::tokio::sync::oneshot::channel();
+                let (reply, response) = ::tokio_fsm::__private::tokio::sync::oneshot::channel();
                 self.event_tx
                     .send(#command_name::Event { event, reply })
                     .await
@@ -30,10 +30,16 @@ pub fn render_handle_impl(fsm: &FsmStructure) -> TokenStream {
             }
 
             /// Waits for the FSM to reach the specified state.
-            pub async fn wait_for_state(&self, target: #state_enum_name) -> Result<(), ::tokio_fsm::tokio::sync::watch::error::RecvError> {
+            ///
+            /// Returns `Ok` immediately if the FSM is already in the target
+            /// state, even after it has stopped. Otherwise returns
+            /// `WaitError::FsmStopped` if the FSM stops first. Only the latest
+            /// state is observed, so a state the FSM passes through between
+            /// polls can be missed.
+            pub async fn wait_for_state(&self, target: #state_enum_name) -> Result<(), ::tokio_fsm::WaitError> {
                 let mut rx = self.state_rx.clone();
                 while *rx.borrow_and_update() != target {
-                    rx.changed().await?;
+                    rx.changed().await.map_err(|_| ::tokio_fsm::WaitError::FsmStopped)?;
                 }
                 Ok(())
             }
@@ -47,7 +53,7 @@ pub fn render_handle_impl(fsm: &FsmStructure) -> TokenStream {
             }
 
             /// Returns the cancellation token owned by this handle.
-            pub fn token(&self) -> &::tokio_fsm::tokio_util::sync::CancellationToken {
+            pub fn token(&self) -> &::tokio_fsm::__private::tokio_util::sync::CancellationToken {
                 &self.token
             }
 

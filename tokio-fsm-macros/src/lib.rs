@@ -72,6 +72,8 @@ mod validation;
 ///     }
 /// }
 ///
+/// // `type Context` is optional and defaults to `()`; when it is `()`,
+/// // `new`, `spawn` and `spawn_with_token` take no context argument.
 /// // `type Error` is optional and defaults to `std::convert::Infallible`.
 /// // Add it when handlers return `Result<_, E>`.
 /// ```

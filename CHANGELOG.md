@@ -4,9 +4,17 @@ All notable user-facing changes to `tokio-fsm` will be documented in this file.
 
 ## Unreleased
 
+### Added
+- `impl<T> From<T> for Transition<T>`, so a state can be converted into a transition with `.into()`.
+- `Task::abort()` and `Task::is_finished()` for controlling and observing the background FSM task.
+- `WaitError`, returned by `wait_for_state` when the FSM stops before reaching the target state.
+
 ### Changed
+- `Transition`, `TaskError`, and `ApplyError` are now `#[non_exhaustive]`; matches outside the crate need a wildcard arm.
+- `wait_for_state` now returns `WaitError` instead of `tokio::sync::watch::error::RecvError`.
+- `type Context` is now optional on the FSM impl; it defaults to `()`, and `new`, `spawn` and `spawn_with_token` take no context argument in that case.
 - `type Error` is now optional on the FSM impl; it defaults to `std::convert::Infallible`.
-- README rewritten around a single quick-start path and a "when not to use it" section.
+- README rewritten around a single quick-start path.
 
 ### Fixed
 - Generated code no longer emits `unreachable call` warnings when the FSM error type is `Infallible`.

@@ -1,13 +1,11 @@
 use syn::{Error, FnArg, GenericArgument, ImplItem, ItemImpl, PathArguments, ReturnType, Type};
 
-use super::types::{
-    EventSpec, FsmStructure, Handler, HandlerKind, HandlerReturnKind, TransitionTargets,
-};
+use super::types::{EventSpec, FsmStructure, Handler, HandlerDispatch, HandlerKind};
 use crate::attrs;
 
-impl Handler {
+impl<'a> Handler<'a> {
     /// Parse a method into a Handler with all semantic fields derived.
-    pub fn parse(method: &syn::ImplItemFn) -> syn::Result<Self> {
+    pub fn parse(method: &'a syn::ImplItemFn) -> syn::Result<Self> {
         if method.sig.asyncness.is_none() {
             return Err(Error::new_spanned(
                 &method.sig.ident,
@@ -77,70 +75,53 @@ impl Handler {
 
         let kind = match event {
             Some(event) => {
-                let return_kind = parse_handler_return(&method.sig.output)?;
                 let target_names = target_names.ok_or_else(|| {
                     Error::new_spanned(
                         &method.sig.ident,
                         "Internal macro error: missing parsed target states for event handler",
                     )
                 })?;
-                let targets =
-                    parse_transition_targets(return_kind, target_names, &method.sig.ident)?;
+                let dispatch =
+                    parse_transition_targets(&method.sig.output, target_names, &method.sig.ident)?;
                 HandlerKind::Event {
                     event,
-                    targets,
-                    return_kind,
+                    dispatch,
                     source_states,
                 }
             }
             None => HandlerKind::Method,
         };
 
-        Ok(Self {
-            method: method.clone(),
-            kind,
-        })
+        Ok(Self { method, kind })
     }
 }
 
 fn parse_transition_targets(
-    return_kind: HandlerReturnKind,
+    output: &ReturnType,
     target_names: Vec<syn::Ident>,
     method_name: &syn::Ident,
-) -> syn::Result<TransitionTargets> {
-    match return_kind {
-        HandlerReturnKind::Unit | HandlerReturnKind::ResultUnit => match target_names.as_slice() {
-            [target] => Ok(TransitionTargets::Static(target.clone())),
-            _ => Err(Error::new_spanned(
-                method_name,
-                "handlers returning () or Result<(), E> must declare exactly one next state",
-            )),
-        },
-        HandlerReturnKind::Transition | HandlerReturnKind::ResultTransitionError => {
-            Ok(TransitionTargets::Dynamic(target_names))
-        }
-    }
-}
-
-fn parse_handler_return(output: &ReturnType) -> syn::Result<HandlerReturnKind> {
+) -> syn::Result<HandlerDispatch> {
     let return_type = match output {
         ReturnType::Type(_, ty) => ty.as_ref(),
-        ReturnType::Default => return Ok(HandlerReturnKind::Unit),
+        ReturnType::Default => {
+            return Ok(HandlerDispatch::Unit {
+                target: single_target(target_names, method_name)?,
+            });
+        }
     };
 
-    parse_return_kind(return_type)
+    parse_dispatch(return_type, target_names, method_name)
 }
 
-fn invalid_return_type(ty: &Type) -> Error {
-    Error::new_spanned(
-        ty,
-        "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
-    )
-}
-
-fn parse_return_kind(ty: &Type) -> syn::Result<HandlerReturnKind> {
+fn parse_dispatch(
+    ty: &Type,
+    target_names: Vec<syn::Ident>,
+    method_name: &syn::Ident,
+) -> syn::Result<HandlerDispatch> {
     if matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty()) {
-        return Ok(HandlerReturnKind::Unit);
+        return Ok(HandlerDispatch::Unit {
+            target: single_target(target_names, method_name)?,
+        });
     }
 
     let Type::Path(path) = ty else {
@@ -152,15 +133,42 @@ fn parse_return_kind(ty: &Type) -> syn::Result<HandlerReturnKind> {
 
     if segment.ident == "Transition" {
         ensure_transition_state(ty)?;
-        Ok(HandlerReturnKind::Transition)
+        Ok(HandlerDispatch::Transition {
+            targets: target_names,
+        })
     } else if segment.ident == "Result" {
-        parse_result_return(segment, ty)
+        parse_result_dispatch(segment, ty, target_names, method_name)
     } else {
         Err(invalid_return_type(ty))
     }
 }
 
-fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<HandlerReturnKind> {
+fn single_target(
+    target_names: Vec<syn::Ident>,
+    method_name: &syn::Ident,
+) -> syn::Result<syn::Ident> {
+    match target_names.as_slice() {
+        [target] => Ok(target.clone()),
+        _ => Err(Error::new_spanned(
+            method_name,
+            "handlers returning () or Result<(), E> must declare exactly one next state",
+        )),
+    }
+}
+
+fn invalid_return_type(ty: &Type) -> Error {
+    Error::new_spanned(
+        ty,
+        "FSM handlers must return (), Result<(), E>, Transition<State>, or Result<Transition<State>, E>",
+    )
+}
+
+fn parse_result_dispatch(
+    segment: &syn::PathSegment,
+    ty: &Type,
+    target_names: Vec<syn::Ident>,
+    method_name: &syn::Ident,
+) -> syn::Result<HandlerDispatch> {
     let invalid = || {
         Error::new_spanned(
             ty,
@@ -186,7 +194,9 @@ fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<Han
     };
 
     if matches!(state, Type::Tuple(tuple) if tuple.elems.is_empty()) {
-        return Ok(HandlerReturnKind::ResultUnit);
+        return Ok(HandlerDispatch::ResultUnit {
+            target: single_target(target_names, method_name)?,
+        });
     }
 
     ensure_transition_state(state).map_err(|_| {
@@ -195,7 +205,9 @@ fn parse_result_return(segment: &syn::PathSegment, ty: &Type) -> syn::Result<Han
             "Result handlers must return Result<(), E> or Result<Transition<State>, E>",
         )
     })?;
-    Ok(HandlerReturnKind::ResultTransitionError)
+    Ok(HandlerDispatch::ResultTransition {
+        targets: target_names,
+    })
 }
 
 fn ensure_transition_state(ty: &Type) -> syn::Result<()> {
@@ -227,9 +239,9 @@ fn ensure_transition_state(ty: &Type) -> syn::Result<()> {
     }
 }
 
-impl FsmStructure {
+impl<'a> FsmStructure<'a> {
     /// Parse the impl block and extract the complete FSM structure.
-    pub fn parse(args: attrs::FsmArgs, impl_block: &ItemImpl) -> syn::Result<Self> {
+    pub fn parse(args: attrs::FsmArgs, impl_block: &'a ItemImpl) -> syn::Result<Self> {
         let fsm_name = match &*impl_block.self_ty {
             Type::Path(path) => path
                 .path
@@ -250,71 +262,66 @@ impl FsmStructure {
 
         let mut context_type = None;
         let mut error_type = None;
-
-        for item in &impl_block.items {
-            if let ImplItem::Type(ty) = item {
-                if ty.ident == "Context" {
-                    context_type = Some(ty.ty.clone());
-                } else if ty.ident == "Error" {
-                    error_type = Some(ty.ty.clone());
-                }
-            }
-        }
-
-        let context_type = context_type.ok_or_else(|| {
-            Error::new_spanned(impl_block, "Missing associated type: type Context = ...")
-        })?;
-        // Infallible is the common case; only ask for `type Error` when needed.
-        let error_type =
-            error_type.unwrap_or_else(|| syn::parse_quote!(::std::convert::Infallible));
-
         let mut handlers = Vec::new();
         let mut events: Vec<EventSpec> = Vec::new();
         let mut states: Vec<syn::Ident> = vec![initial_state.clone()];
 
         for item in &impl_block.items {
-            let ImplItem::Fn(method) = item else {
-                continue;
-            };
-            let handler = Handler::parse(method)?;
-
-            if let HandlerKind::Event {
-                event,
-                targets,
-                source_states,
-                ..
-            } = &handler.kind
-            {
-                for state in targets.states().iter().chain(source_states) {
-                    if !states.contains(state) {
-                        states.push(state.clone());
+            match item {
+                ImplItem::Type(ty) => {
+                    if ty.ident == "Context" {
+                        context_type = Some(ty.ty.clone());
+                    } else if ty.ident == "Error" {
+                        error_type = Some(ty.ty.clone());
                     }
                 }
+                ImplItem::Fn(method) => {
+                    let handler = Handler::parse(method)?;
 
-                if let Some(existing_event) = events
-                    .iter()
-                    .find(|existing| existing.name() == event.name())
-                {
-                    if existing_event != event {
-                        let expected = existing_event.payload_description();
-                        let actual = event.payload_description();
-                        return Err(Error::new_spanned(
-                            event.name(),
-                            format!(
-                                "Event '{}' has inconsistent payload types across handlers: expected '{}', found '{}'",
-                                event.name(),
-                                expected,
-                                actual
-                            ),
-                        ));
+                    if let HandlerKind::Event {
+                        event,
+                        dispatch,
+                        source_states,
+                    } = &handler.kind
+                    {
+                        for state in dispatch.target_states().iter().chain(source_states) {
+                            if !states.contains(state) {
+                                states.push(state.clone());
+                            }
+                        }
+
+                        if let Some(existing_event) = events
+                            .iter()
+                            .find(|existing| existing.name() == event.name())
+                        {
+                            if existing_event != event {
+                                let expected = existing_event.payload_description();
+                                let actual = event.payload_description();
+                                return Err(Error::new_spanned(
+                                    event.name(),
+                                    format!(
+                                        "Event '{}' has inconsistent payload types across handlers: expected '{}', found '{}'",
+                                        event.name(),
+                                        expected,
+                                        actual
+                                    ),
+                                ));
+                            }
+                        } else {
+                            events.push(event.clone());
+                        }
                     }
-                } else {
-                    events.push(event.clone());
+
+                    handlers.push(handler);
                 }
+                _ => {}
             }
-
-            handlers.push(handler);
         }
+
+        let context_type = context_type.unwrap_or_else(|| syn::parse_quote!(()));
+        // Infallible is the common case; only ask for `type Error` when needed.
+        let error_type =
+            error_type.unwrap_or_else(|| syn::parse_quote!(::std::convert::Infallible));
 
         let fsm = Self {
             fsm_name,

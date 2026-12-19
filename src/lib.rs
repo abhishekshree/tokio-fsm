@@ -3,25 +3,25 @@
 
 mod core;
 
-#[cfg(feature = "serde")]
 #[doc(hidden)]
-pub use serde;
-#[doc(hidden)]
-pub use tokio;
+pub mod __private {
+    #[cfg(feature = "serde")]
+    pub use serde;
+    pub use tokio;
+    pub use tokio_util;
+    #[cfg(feature = "tracing")]
+    pub use tracing;
+}
+
 #[doc(inline)]
 pub use tokio_fsm_macros::*;
-#[doc(hidden)]
-pub use tokio_util;
-#[cfg(feature = "tracing")]
-#[doc(hidden)]
-pub use tracing;
 
 #[cfg(feature = "serde")]
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __tokio_fsm_serde_derive {
     ($($t:tt)*) => {
-        #[derive(::tokio_fsm::serde::Serialize, ::tokio_fsm::serde::Deserialize)]
+        #[derive(::tokio_fsm::__private::serde::Serialize, ::tokio_fsm::__private::serde::Deserialize)]
         $($t)*
     };
 }

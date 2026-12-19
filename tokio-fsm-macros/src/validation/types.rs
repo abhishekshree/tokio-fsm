@@ -27,40 +27,10 @@ impl EventSpec {
     }
 }
 
-/// States a handler may transition to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TransitionTargets {
-    Static(Ident),
-    Dynamic(Vec<Ident>),
-}
-
-impl TransitionTargets {
-    pub fn states(&self) -> &[Ident] {
-        match self {
-            Self::Static(target) => std::slice::from_ref(target),
-            Self::Dynamic(targets) => targets,
-        }
-    }
-
-    pub fn static_target(&self) -> Option<&Ident> {
-        match self {
-            Self::Static(target) => Some(target),
-            Self::Dynamic(_) => None,
-        }
-    }
-
-    pub fn dynamic_targets(&self) -> Option<&[Ident]> {
-        match self {
-            Self::Static(_) => None,
-            Self::Dynamic(targets) => Some(targets),
-        }
-    }
-}
-
 /// A handler method discovered in the FSM impl block.
 #[derive(Debug, Clone)]
-pub struct Handler {
-    pub method: syn::ImplItemFn,
+pub struct Handler<'a> {
+    pub method: &'a syn::ImplItemFn,
     pub kind: HandlerKind,
 }
 
@@ -73,24 +43,33 @@ pub struct Handler {
 pub enum HandlerKind {
     Event {
         event: EventSpec,
-        targets: TransitionTargets,
-        return_kind: HandlerReturnKind,
+        dispatch: HandlerDispatch,
         source_states: Vec<Ident>,
     },
     Method,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HandlerReturnKind {
-    Unit,
-    ResultUnit,
-    Transition,
-    ResultTransitionError,
+/// How a handler returns and the states it may transition to.
+#[derive(Debug, Clone)]
+pub enum HandlerDispatch {
+    Unit { target: Ident },
+    ResultUnit { target: Ident },
+    Transition { targets: Vec<Ident> },
+    ResultTransition { targets: Vec<Ident> },
+}
+
+impl HandlerDispatch {
+    pub fn target_states(&self) -> &[Ident] {
+        match self {
+            Self::Unit { target } | Self::ResultUnit { target } => std::slice::from_ref(target),
+            Self::Transition { targets } | Self::ResultTransition { targets } => targets,
+        }
+    }
 }
 
 /// The complete FSM structure after parsing and validation.
 #[derive(Debug)]
-pub struct FsmStructure {
+pub struct FsmStructure<'a> {
     pub fsm_name: Ident,
     pub initial_state: Ident,
     pub channel_size: usize,
@@ -98,7 +77,7 @@ pub struct FsmStructure {
     pub error_type: Type,
     pub states: Vec<Ident>,
     pub events: Vec<EventSpec>,
-    pub handlers: Vec<Handler>,
+    pub handlers: Vec<Handler<'a>>,
     pub tracing: bool,
     pub serde: bool,
 }

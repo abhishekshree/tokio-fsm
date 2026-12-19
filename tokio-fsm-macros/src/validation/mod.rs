@@ -9,7 +9,7 @@ use quote::format_ident;
 use syn::Ident;
 pub use types::*;
 
-impl FsmStructure {
+impl FsmStructure<'_> {
     pub fn state_enum_ident(&self) -> Ident {
         format_ident!("{}State", self.fsm_name)
     }

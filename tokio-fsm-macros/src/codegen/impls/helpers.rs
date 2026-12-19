@@ -2,22 +2,44 @@
 
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::Error;
 
-use crate::validation::{FsmStructure, HandlerKind, HandlerReturnKind};
+use super::{allowed_targets_pattern, is_unit_type, payload_binding};
+use crate::validation::{FsmStructure, HandlerDispatch, HandlerKind};
 
-pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream> {
+pub fn render_fsm_private_helpers(fsm: &FsmStructure<'_>) -> TokenStream {
     let fsm_name = &fsm.fsm_name;
     let state_enum_name = fsm.state_enum_ident();
     let event_enum_name = fsm.event_enum_ident();
     let context_type = &fsm.context_type;
     let error_type = &fsm.error_type;
     let initial_state = &fsm.initial_state;
-    let apply_arms = build_apply_arms(fsm)?;
+    let apply_arms = build_apply_arms(fsm);
+
+    let new_fn = if is_unit_type(context_type) {
+        quote! {
+            /// Creates an FSM in its initial state.
+            pub fn new() -> Self {
+                #fsm_name {
+                    state: #state_enum_name::#initial_state,
+                    context: (),
+                }
+            }
+        }
+    } else {
+        quote! {
+            /// Creates an FSM in its initial state.
+            pub fn new(context: #context_type) -> Self {
+                #fsm_name {
+                    state: #state_enum_name::#initial_state,
+                    context,
+                }
+            }
+        }
+    };
 
     let tracing_log = if fsm.tracing {
         quote! {
-            ::tokio_fsm::tracing::info!(
+            ::tokio_fsm::__private::tracing::info!(
                 from = ?old_state,
                 to = ?self.state,
                 event = event_name,
@@ -30,14 +52,8 @@ pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream
         }
     };
 
-    Ok(quote! {
-        /// Creates an FSM in its initial state.
-        pub fn new(context: #context_type) -> Self {
-            #fsm_name {
-                state: #state_enum_name::#initial_state,
-                context,
-            }
-        }
+    quote! {
+        #new_fn
 
         /// Returns the current state of the FSM.
         pub fn state(&self) -> #state_enum_name {
@@ -68,7 +84,7 @@ pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream
             }
         }
 
-        fn apply_transition(
+        fn __apply_transition(
             &mut self,
             next: #state_enum_name,
             event_name: &str,
@@ -79,20 +95,20 @@ pub fn render_fsm_private_helpers(fsm: &FsmStructure) -> syn::Result<TokenStream
             self.state
         }
 
-        fn apply_transition_and_notify(
+        fn __apply_transition_and_notify(
             &mut self,
             next: #state_enum_name,
-            state_tx: &::tokio_fsm::tokio::sync::watch::Sender<#state_enum_name>,
+            state_tx: &::tokio_fsm::__private::tokio::sync::watch::Sender<#state_enum_name>,
             event_name: &str,
         ) -> #state_enum_name {
-            let state = self.apply_transition(next, event_name);
+            let state = self.__apply_transition(next, event_name);
             let _ = state_tx.send(state);
             state
         }
-    })
+    }
 }
 
-fn build_apply_arms(fsm: &FsmStructure) -> syn::Result<Vec<TokenStream>> {
+fn build_apply_arms(fsm: &FsmStructure<'_>) -> Vec<TokenStream> {
     let mut arms = Vec::new();
     let event_enum = fsm.event_enum_ident();
     let state_enum = fsm.state_enum_ident();
@@ -100,8 +116,7 @@ fn build_apply_arms(fsm: &FsmStructure) -> syn::Result<Vec<TokenStream>> {
     for handler in &fsm.handlers {
         let HandlerKind::Event {
             event,
-            targets,
-            return_kind,
+            dispatch,
             source_states,
         } = &handler.kind
         else {
@@ -112,69 +127,41 @@ fn build_apply_arms(fsm: &FsmStructure) -> syn::Result<Vec<TokenStream>> {
         let event_name_str = event_name.to_string();
         let method_name = &handler.method.sig.ident;
 
-        let (payload_pattern, payload_call) = if event.payload_type().is_some() {
-            (quote! { (payload) }, quote! { (payload) })
-        } else {
-            (quote! {}, quote! { () })
-        };
+        let (payload_pattern, payload_call) = payload_binding(event);
 
-        let arm_inner = match return_kind {
-            HandlerReturnKind::Unit => {
-                let target_state = targets.static_target().ok_or_else(|| {
-                    Error::new_spanned(
-                        &handler.method.sig.ident,
-                        "Internal macro error: expected static target",
-                    )
-                })?;
+        let arm_inner = match dispatch {
+            HandlerDispatch::Unit { target } => {
                 quote! {
                     self.#method_name #payload_call.await;
-                    Ok(self.apply_transition(#state_enum::#target_state, #event_name_str))
+                    Ok(self.__apply_transition(#state_enum::#target, #event_name_str))
                 }
             }
-            HandlerReturnKind::ResultUnit => {
-                let target_state = targets.static_target().ok_or_else(|| {
-                    Error::new_spanned(
-                        &handler.method.sig.ident,
-                        "Internal macro error: expected static target",
-                    )
-                })?;
+            HandlerDispatch::ResultUnit { target } => {
                 quote! {
                     match self.#method_name #payload_call.await {
-                        Ok(()) => Ok(self.apply_transition(#state_enum::#target_state, #event_name_str)),
+                        Ok(()) => Ok(self.__apply_transition(#state_enum::#target, #event_name_str)),
                         Err(error) => Err(::tokio_fsm::ApplyError::HandlerFailed(error)),
                     }
                 }
             }
-            HandlerReturnKind::Transition => {
-                let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
-                    Error::new_spanned(
-                        &handler.method.sig.ident,
-                        "Internal macro error: expected dynamic targets",
-                    )
-                })?;
-                let allowed_targets: Vec<_> = allowed_targets.iter().collect();
+            HandlerDispatch::Transition { targets } => {
+                let allowed_targets = allowed_targets_pattern(&state_enum, targets);
                 quote! {
                     let next = self.#method_name #payload_call.await.into_state();
                     match next {
-                        #(#state_enum::#allowed_targets)|* => Ok(self.apply_transition(next, #event_name_str)),
+                        #allowed_targets => Ok(self.__apply_transition(next, #event_name_str)),
                         state => Err(::tokio_fsm::ApplyError::InvalidTransition { state }),
                     }
                 }
             }
-            HandlerReturnKind::ResultTransitionError => {
-                let allowed_targets = targets.dynamic_targets().ok_or_else(|| {
-                    Error::new_spanned(
-                        &handler.method.sig.ident,
-                        "Internal macro error: expected dynamic targets",
-                    )
-                })?;
-                let allowed_targets: Vec<_> = allowed_targets.iter().collect();
+            HandlerDispatch::ResultTransition { targets } => {
+                let allowed_targets = allowed_targets_pattern(&state_enum, targets);
                 quote! {
                     match self.#method_name #payload_call.await {
                         Ok(transition) => {
                             let next = transition.into_state();
                             match next {
-                                #(#state_enum::#allowed_targets)|* => Ok(self.apply_transition(next, #event_name_str)),
+                                #allowed_targets => Ok(self.__apply_transition(next, #event_name_str)),
                                 state => Err(::tokio_fsm::ApplyError::InvalidTransition { state }),
                             }
                         }
@@ -193,5 +180,5 @@ fn build_apply_arms(fsm: &FsmStructure) -> syn::Result<Vec<TokenStream>> {
         }
     }
 
-    Ok(arms)
+    arms
 }

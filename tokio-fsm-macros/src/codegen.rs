@@ -1,12 +1,20 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{ImplItem, ItemImpl};
+use syn::{ImplItem, ItemImpl, Type};
 
 use crate::validation::FsmStructure;
 
 pub mod enums;
 pub mod impls;
 pub mod structs;
+
+/// Whether `ty` is the unit tuple, which lets generated constructors omit their
+/// argument.
+// shortcut: only the literal `()` spelling is recognized, upgrade to a
+// normalized type check if unit aliases matter
+pub(crate) fn is_unit_type(ty: &Type) -> bool {
+    matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty())
+}
 
 /// Main entry point for code generation.
 /// Takes the validated FSM structure and the original impl block,
@@ -19,11 +27,10 @@ pub mod structs;
 ///
 /// See `tokio-fsm-macros/CODEGEN.md` for contributor-oriented notes on where to
 /// edit the codegen when behavior changes.
-pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<TokenStream> {
+pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> TokenStream {
     let fsm_name = &fsm.fsm_name;
     let original_methods = &original_impl.items;
 
-    // Generate type definitions
     let state_enum = enums::render_state_enum(fsm);
     let event_enum = enums::render_event_enum(fsm);
 
@@ -31,15 +38,13 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
     let handle_struct = structs::render_handle_struct(fsm);
     let task_struct = structs::render_task_struct(fsm);
 
-    // Generate implementations
     let spawn_impl = impls::render_spawn(fsm);
-    let run_impl = impls::render_run(fsm)?;
-    let fsm_private_impl = impls::render_fsm_private_helpers(fsm)?;
+    let run_impl = impls::render_run(fsm);
+    let fsm_private_impl = impls::render_fsm_private_helpers(fsm);
     let handle_impl = impls::render_handle_impl(fsm);
     let task_impl = impls::render_task_impl(fsm);
     let task_drop = impls::render_task_drop(fsm);
 
-    // Strip macro attributes from original methods, remove associated types
     let cleaned_items: Vec<ImplItem> = original_methods
         .iter()
         .filter_map(|item| match item {
@@ -53,7 +58,7 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
         })
         .collect();
 
-    Ok(quote! {
+    quote! {
         #state_enum
         #event_enum
 
@@ -72,5 +77,5 @@ pub fn generate(fsm: &FsmStructure, original_impl: &ItemImpl) -> syn::Result<Tok
         #handle_impl
         #task_impl
         #task_drop
-    })
+    }
 }

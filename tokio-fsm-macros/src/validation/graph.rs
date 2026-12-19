@@ -1,37 +1,27 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeMap;
 
 use syn::Ident;
 
 use super::{
-    types::FsmStructure,
+    types::{FsmStructure, HandlerKind},
     validator::{GraphDiagnostic, validate_graph},
 };
 
-impl FsmStructure {
+impl FsmStructure<'_> {
     /// Validate the FSM graph for reachability and semantic correctness.
     pub fn validate(&self) -> syn::Result<()> {
-        let state_spans = self.state_spans();
-        if !state_spans.contains_key(&self.initial_state.to_string()) {
-            return Err(syn::Error::new_spanned(
-                &self.initial_state,
-                "Initial state not found",
-            ));
-        }
-
         self.check_duplicate_handlers()?;
 
-        let states: Vec<String> = self.states.iter().map(|s| s.name.to_string()).collect();
-        let edges = self.to_edges(&state_spans)?;
-        let diagnostics = validate_graph(&self.initial_state.to_string(), &states, &edges);
+        let edges = self.to_edges()?;
+        let diagnostics = validate_graph(&self.initial_state, &self.states, &edges);
 
         let mut errors: Option<syn::Error> = None;
 
         for diagnostic in diagnostics {
-            let error = self.graph_diagnostic_to_error(diagnostic, &state_spans);
-            if let Some(errors) = &mut errors {
-                errors.combine(error);
-            } else {
-                errors = Some(error);
+            let error = self.graph_diagnostic_to_error(diagnostic);
+            match &mut errors {
+                Some(errors) => errors.combine(error),
+                None => errors = Some(error),
             }
         }
 
@@ -43,28 +33,29 @@ impl FsmStructure {
     }
 
     fn check_duplicate_handlers(&self) -> syn::Result<()> {
-        let mut seen = BTreeSet::new();
+        let mut seen: BTreeMap<(&Ident, &Ident), &Ident> = BTreeMap::new();
 
         for handler in &self.handlers {
-            let Some(event) = &handler.event else {
+            let HandlerKind::Event {
+                event,
+                source_states,
+                ..
+            } = &handler.kind
+            else {
                 continue;
             };
-            for source in &handler.source_states {
-                let key = (source, event.name());
-                #[allow(clippy::collapsible_if)]
-                if !seen.insert(key) {
-                    let (existing_handler, duplicate_handler) = self
-                        .duplicate_handlers_for(source, event.name())
-                        .expect("duplicate handler must exist");
+            let handler_name = &handler.method.sig.ident;
 
+            for source in source_states {
+                if let Some(existing) = seen.insert((source, event.name()), handler_name) {
                     return Err(syn::Error::new_spanned(
-                        duplicate_handler,
+                        handler_name,
                         format!(
                             "Duplicate handler for state '{}' and event '{}': '{}' and '{}'",
                             source,
                             event.name(),
-                            existing_handler,
-                            duplicate_handler
+                            existing,
+                            handler_name
                         ),
                     ));
                 }
@@ -74,86 +65,61 @@ impl FsmStructure {
         Ok(())
     }
 
-    fn state_spans(&self) -> HashMap<String, Ident> {
-        self.states
-            .iter()
-            .map(|state| (state.name.to_string(), state.name.clone()))
-            .collect()
-    }
-
-    fn to_edges(&self, state_spans: &HashMap<String, Ident>) -> syn::Result<Vec<(String, String)>> {
+    fn to_edges(&self) -> syn::Result<Vec<(&Ident, &Ident)>> {
         let mut edges = Vec::new();
+        let mut errors: Option<syn::Error> = None;
 
         for handler in &self.handlers {
-            let Some(targets) = &handler.targets else {
+            let HandlerKind::Event {
+                dispatch,
+                source_states,
+                ..
+            } = &handler.kind
+            else {
                 continue;
             };
 
-            let target_states = targets.states();
-
-            for target in target_states {
-                let target = target.as_ref();
-                if !state_spans.contains_key(&target.to_string()) {
-                    return Err(syn::Error::new_spanned(target, "Target state not found"));
+            for target in dispatch.target_states() {
+                if !self.states.contains(target) {
+                    let error = syn::Error::new_spanned(target, "Target state not found");
+                    match &mut errors {
+                        Some(errors) => errors.combine(error),
+                        None => errors = Some(error),
+                    }
+                    continue;
                 }
 
-                for source_ident in &handler.source_states {
-                    if !state_spans.contains_key(&source_ident.to_string()) {
-                        return Err(syn::Error::new_spanned(
-                            source_ident,
-                            "Source state not found",
-                        ));
+                for source in source_states {
+                    if !self.states.contains(source) {
+                        let error = syn::Error::new_spanned(source, "Source state not found");
+                        match &mut errors {
+                            Some(errors) => errors.combine(error),
+                            None => errors = Some(error),
+                        }
+                        continue;
                     }
 
-                    edges.push((source_ident.to_string(), target.to_string()));
+                    edges.push((source, target));
                 }
             }
         }
 
-        Ok(edges)
+        match errors {
+            Some(error) => Err(error),
+            None => Ok(edges),
+        }
     }
 
-    fn graph_diagnostic_to_error(
-        &self,
-        diagnostic: GraphDiagnostic,
-        state_spans: &HashMap<String, Ident>,
-    ) -> syn::Error {
+    fn graph_diagnostic_to_error(&self, diagnostic: GraphDiagnostic) -> syn::Error {
         match diagnostic {
-            GraphDiagnostic::UnreachableState { state } => {
-                let span = state_spans.get(&state).unwrap_or(&self.initial_state);
-                syn::Error::new_spanned(
-                    span,
-                    format!(
-                        "State '{}' is unreachable from initial state '{}'",
-                        state, self.initial_state
-                    ),
-                )
-            }
+            GraphDiagnostic::UnreachableState { state } => syn::Error::new_spanned(
+                &state,
+                format!(
+                    "State '{}' is unreachable from initial state '{}'",
+                    state, self.initial_state
+                ),
+            ),
         }
-    }
-
-    fn duplicate_handlers_for(&self, state: &Ident, event: &Ident) -> Option<(&Ident, &Ident)> {
-        let mut first = None;
-
-        for handler in &self.handlers {
-            let Some(handler_event) = &handler.event else {
-                continue;
-            };
-            if handler_event.name() != event {
-                continue;
-            }
-            if !handler.source_states.iter().any(|source| source == state) {
-                continue;
-            }
-
-            let handler_name = &handler.method.sig.ident;
-            if let Some(existing_handler) = first {
-                return Some((existing_handler, handler_name));
-            }
-            first = Some(handler_name);
-        }
-
-        None
     }
 }
 
@@ -164,14 +130,17 @@ mod tests {
     use super::*;
     use crate::attrs::FsmArgs;
 
-    #[test]
-    fn test_valid_fsm_passes_validation() {
-        let args = FsmArgs {
+    fn fsm_args() -> FsmArgs {
+        FsmArgs {
             initial: parse_str("Idle").unwrap(),
             channel_size: 100,
             tracing: false,
             serde: false,
-        };
+        }
+    }
+
+    #[test]
+    fn test_valid_fsm_passes_validation() {
         let input: syn::ItemImpl = parse_str(
             r#"
             impl MyFsm {
@@ -188,18 +157,12 @@ mod tests {
         )
         .unwrap();
 
-        let fsm = FsmStructure::parse(args, &input).unwrap();
+        let fsm = FsmStructure::parse(fsm_args(), &input).unwrap();
         assert!(fsm.validate().is_ok());
     }
 
     #[test]
     fn test_duplicate_handlers_fails_validation() {
-        let args = FsmArgs {
-            initial: parse_str("Idle").unwrap(),
-            channel_size: 100,
-            tracing: false,
-            serde: false,
-        };
         let input: syn::ItemImpl = parse_str(
             r#"
             impl MyFsm {
@@ -216,20 +179,50 @@ mod tests {
         )
         .unwrap();
 
-        let result = FsmStructure::parse(args, &input);
+        let result = FsmStructure::parse(fsm_args(), &input);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.to_string().contains("Duplicate handler"));
     }
 
     #[test]
+    fn test_all_missing_target_states_are_reported() {
+        let input: syn::ItemImpl = parse_str(
+            r#"
+            impl MyFsm {
+                type Context = ();
+                type Error = ();
+
+                #[on(state = Idle, event = Start, next = Running)]
+                async fn on_start(&mut self) {}
+
+                #[on(state = Idle, event = Stop, next = Stopped)]
+                async fn on_stop(&mut self) {}
+            }
+        "#,
+        )
+        .unwrap();
+
+        let mut fsm = FsmStructure::parse(fsm_args(), &input).unwrap();
+        fsm.states.retain(|state| *state == "Idle");
+
+        let error = fsm.validate().unwrap_err();
+        let messages: Vec<String> = error.into_iter().map(|error| error.to_string()).collect();
+
+        assert_eq!(
+            messages.len(),
+            2,
+            "expected one error per missing target: {messages:?}"
+        );
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.contains("Target state not found"))
+        );
+    }
+
+    #[test]
     fn test_unreachable_state_fails_validation() {
-        let args = FsmArgs {
-            initial: parse_str("Idle").unwrap(),
-            channel_size: 100,
-            tracing: false,
-            serde: false,
-        };
         let input: syn::ItemImpl = parse_str(
             r#"
             impl MyFsm {
@@ -246,7 +239,7 @@ mod tests {
         )
         .unwrap();
 
-        let result = FsmStructure::parse(args, &input);
+        let result = FsmStructure::parse(fsm_args(), &input);
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.to_string().contains("unreachable"));

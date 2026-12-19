@@ -34,8 +34,8 @@ mod validation;
 ///   payloads.
 /// * `WorkerFsmHandle`: A cloneable spawned-runtime handle used to interact
 ///   with the FSM (apply events, query state).
-/// * `WorkerFsmTask`: A [`Future`](std::future::Future) that must be awaited to
-///   run the FSM. Resolves to `Result<Context, TaskError<E>>`.
+/// * `WorkerFsmTask`: A [`Future`] that must be awaited to run the FSM.
+///   Resolves to `Result<Context, TaskError<E>>`.
 ///
 /// # Handlers & Attributes
 ///
@@ -66,12 +66,16 @@ mod validation;
 /// #[fsm(initial = Idle)]
 /// impl MyFsm {
 ///     type Context = MyContext;
-///     type Error = std::convert::Infallible;
 ///
 ///     #[on(state = Idle, event = Start, next = Running)]
 ///     async fn on_start(&mut self) {
 ///     }
 /// }
+///
+/// // `type Context` is optional and defaults to `()`; when it is `()`,
+/// // `new`, `spawn` and `spawn_with_token` take no context argument.
+/// // `type Error` is optional and defaults to `std::convert::Infallible`.
+/// // Add it when handlers return `Result<_, E>`.
 /// ```
 #[proc_macro_attribute]
 pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {
@@ -93,9 +97,6 @@ pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {
 }
 
 fn generate_fsm(args: attrs::FsmArgs, input: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
-    // 1. Parse + Validate
     let fsm = validation::FsmStructure::parse(args, &input)?;
-
-    // 2. Generate code
-    codegen::generate(&fsm, &input)
+    Ok(codegen::generate(&fsm, &input))
 }

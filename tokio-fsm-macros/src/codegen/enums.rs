@@ -4,13 +4,13 @@ use quote::quote;
 use crate::validation::FsmStructure;
 
 pub fn render_state_enum(fsm: &FsmStructure) -> TokenStream {
-    let states: Vec<_> = fsm.states.iter().map(|s| &s.name).collect();
+    let states: Vec<_> = fsm.states.iter().collect();
     let state_enum_name = fsm.state_enum_ident();
 
     if fsm.serde {
         quote! {
             ::tokio_fsm::__tokio_fsm_serde_derive! {
-                #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+                #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
                 pub enum #state_enum_name {
                     #(#states,)*
                 }
@@ -18,7 +18,7 @@ pub fn render_state_enum(fsm: &FsmStructure) -> TokenStream {
         }
     } else {
         quote! {
-            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
             pub enum #state_enum_name {
                 #(#states,)*
             }

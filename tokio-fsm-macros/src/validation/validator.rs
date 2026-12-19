@@ -1,25 +1,28 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{HashMap, HashSet};
+
+use syn::Ident;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum GraphDiagnostic {
-    UnreachableState { state: String },
+    UnreachableState { state: Ident },
 }
 
 /// Build a forward adjacency list from the edge set.
-fn build_adjacency(edges: &[(String, String)]) -> HashMap<&str, Vec<&str>> {
-    let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (source, target) in edges {
-        adj.entry(source.as_str())
-            .or_default()
-            .push(target.as_str());
+fn build_adjacency<'a>(edges: &[(&'a Ident, &'a Ident)]) -> HashMap<&'a Ident, Vec<&'a Ident>> {
+    let mut adj: HashMap<&Ident, Vec<&Ident>> = HashMap::new();
+    for &(source, target) in edges {
+        adj.entry(source).or_default().push(target);
     }
     adj
 }
 
 /// Compute the set of states reachable from `initial` via the given adjacency
-/// list. Zero heap allocations for strings.
-fn reachable_from<'a>(initial: &'a str, adj: &HashMap<&'a str, Vec<&'a str>>) -> BTreeSet<&'a str> {
-    let mut reachable = BTreeSet::new();
+/// list.
+fn reachable_from<'a>(
+    initial: &'a Ident,
+    adj: &HashMap<&'a Ident, Vec<&'a Ident>>,
+) -> HashSet<&'a Ident> {
+    let mut reachable = HashSet::new();
     let mut stack = vec![initial];
 
     while let Some(state) = stack.pop() {
@@ -40,17 +43,16 @@ fn reachable_from<'a>(initial: &'a str, adj: &HashMap<&'a str, Vec<&'a str>>) ->
 ///
 /// Returns a list of `GraphDiagnostic` warnings or errors.
 pub(crate) fn validate_graph(
-    initial: &str,
-    states: &[String],
-    edges: &[(String, String)],
+    initial: &Ident,
+    states: &[Ident],
+    edges: &[(&Ident, &Ident)],
 ) -> Vec<GraphDiagnostic> {
     let mut diagnostics = Vec::new();
     let adj = build_adjacency(edges);
     let reachable = reachable_from(initial, &adj);
 
-    // 1. Check unreachable states
     for state in states {
-        if !reachable.contains(state.as_str()) {
+        if !reachable.contains(state) {
             diagnostics.push(GraphDiagnostic::UnreachableState {
                 state: state.clone(),
             });
@@ -62,6 +64,9 @@ pub(crate) fn validate_graph(
 
 #[cfg(test)]
 mod tests {
+    use proc_macro2::Span;
+    use syn::Ident;
+
     use super::*;
 
     const WEBSOCKET_EDGES: &[(&str, &str)] = &[
@@ -84,34 +89,42 @@ mod tests {
         ("Closing", "Closed"),
     ];
 
-    fn websocket_states() -> Vec<String> {
-        vec![
-            "Disconnected".to_string(),
-            "Connecting".to_string(),
-            "Authenticating".to_string(),
-            "Subscribing".to_string(),
-            "Live".to_string(),
-            "Degraded".to_string(),
-            "Reconnecting".to_string(),
-            "Backoff".to_string(),
-            "Closing".to_string(),
-            "Closed".to_string(),
-        ]
+    fn ident(name: &str) -> Ident {
+        Ident::new(name, Span::call_site())
     }
 
-    fn to_owned_edges(edges: &[(&str, &str)]) -> Vec<(String, String)> {
-        edges
-            .iter()
-            .map(|(s, t)| (s.to_string(), t.to_string()))
-            .collect()
+    fn websocket_states() -> Vec<Ident> {
+        [
+            "Disconnected",
+            "Connecting",
+            "Authenticating",
+            "Subscribing",
+            "Live",
+            "Degraded",
+            "Reconnecting",
+            "Backoff",
+            "Closing",
+            "Closed",
+        ]
+        .into_iter()
+        .map(ident)
+        .collect()
+    }
+
+    fn owned_edges(edges: &[(&str, &str)]) -> Vec<(Ident, Ident)> {
+        edges.iter().map(|(s, t)| (ident(s), ident(t))).collect()
+    }
+
+    fn edge_refs(edges: &[(Ident, Ident)]) -> Vec<(&Ident, &Ident)> {
+        edges.iter().map(|(s, t)| (s, t)).collect()
     }
 
     #[test]
     fn canonical_websocket_graph_has_no_diagnostics() {
         let states = websocket_states();
-        let edges = to_owned_edges(WEBSOCKET_EDGES);
+        let edges = owned_edges(WEBSOCKET_EDGES);
 
-        let diags = validate_graph("Disconnected", &states, &edges);
+        let diags = validate_graph(&ident("Disconnected"), &states, &edge_refs(&edges));
         assert!(diags.is_empty());
     }
 
@@ -129,24 +142,31 @@ mod tests {
 
     quickcheck::quickcheck! {
         fn prop_graph_validation_matches_reference_implementation(subgraph: WebSocketSubgraph) -> bool {
-            let active_edges: Vec<(String, String)> = WEBSOCKET_EDGES
+            let active_edges: Vec<(Ident, Ident)> = WEBSOCKET_EDGES
                 .iter()
                 .enumerate()
                 .filter(|(idx, _)| (subgraph.mask & (1 << idx)) != 0)
-                .map(|(_, &(s, t))| (s.to_string(), t.to_string()))
+                .map(|(_, &(s, t))| (ident(s), ident(t)))
                 .collect();
 
             let states = websocket_states();
+            let initial = ident("Disconnected");
 
-            // 1. Run our optimized graph validator
-            let diags = validate_graph("Disconnected", &states, &active_edges);
+            let diags = validate_graph(&initial, &states, &edge_refs(&active_edges));
 
-            // 2. Run simple reference BFS reachability
+            // Reference BFS over plain names, independent of the Ident-keyed validator.
+            let active_edge_names: Vec<(&str, &str)> = WEBSOCKET_EDGES
+                .iter()
+                .enumerate()
+                .filter(|(idx, _)| (subgraph.mask & (1 << idx)) != 0)
+                .map(|(_, &edge)| edge)
+                .collect();
+
             let mut ref_reachable = std::collections::HashSet::new();
             let mut stack = vec!["Disconnected"];
             while let Some(curr) = stack.pop() {
                 if ref_reachable.insert(curr) {
-                    for (src, tgt) in &active_edges {
+                    for &(src, tgt) in &active_edge_names {
                         if src == curr {
                             stack.push(tgt);
                         }
@@ -154,9 +174,9 @@ mod tests {
                 }
             }
 
-            // 3. Compare unreachable states
             for state in &states {
-                let is_unreachable = !ref_reachable.contains(state.as_str());
+                let state_name = state.to_string();
+                let is_unreachable = !ref_reachable.contains(state_name.as_str());
                 let reported_unreachable = diags.iter().any(|d| match d {
                     GraphDiagnostic::UnreachableState { state: s } => s == state,
                 });

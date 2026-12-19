@@ -18,6 +18,7 @@
 /// }
 /// ```
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Transition<T> {
     /// Transition to the specified target state.
     To(T),
@@ -35,11 +36,20 @@ impl<T> Transition<T> {
     /// Extracts the target state from the transition.
     ///
     /// Internal-only: This is typically used by the generated event loop.
+    #[doc(hidden)]
     #[must_use]
     pub fn into_state(self) -> T {
         match self {
             Self::To(state) => state,
         }
+    }
+}
+
+// Blanket over `T`: inference is ambiguous only for
+// `Transition<Transition<U>>`, which is not a meaningful state.
+impl<T> From<T> for Transition<T> {
+    fn from(state: T) -> Self {
+        Self::To(state)
     }
 }
 
@@ -64,9 +74,12 @@ impl<T> Transition<T> {
 ///     Ok(final_context) => println!("FSM finished normally."),
 ///     Err(TaskError::Fsm(e)) => println!("FSM aborted with a logical error: {}", e),
 ///     Err(TaskError::Join(e)) => println!("Tokio task failed (e.g. panicked): {}", e),
+///     // `TaskError` is non-exhaustive, so a wildcard arm is required.
+///     _ => {}
 /// }
 /// ```
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum TaskError<E> {
     /// The FSM handler returned a logical error, triggering a shutdown.
     ///
@@ -94,6 +107,7 @@ pub enum TaskError<E> {
 /// * `H`: The logical error type defined in your `impl` block via `type Error =
 ///   ...;`.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ApplyError<E, S, H> {
     /// The event has no handler for the current state.
     #[error("event is not handled in the current FSM state")]
@@ -121,4 +135,24 @@ pub enum ApplyError<E, S, H> {
         /// State returned by the handler.
         state: S,
     },
+}
+
+/// Result returned by a spawned FSM task future.
+///
+/// `T` is the final context and `E` the FSM's logical error type.
+pub type TaskResult<T, E> = Result<T, TaskError<E>>;
+
+/// Error returned while waiting for an FSM to reach a requested state.
+///
+/// This is returned by wait helpers such as `wait_for_state` on a spawned FSM
+/// handle when the FSM stops before reaching the target state.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum WaitError {
+    /// The FSM stopped before reaching the requested state.
+    ///
+    /// This happens when the FSM task has finished, was aborted, or was shut
+    /// down while the wait was still pending.
+    #[error("FSM stopped before reaching the requested state")]
+    FsmStopped,
 }

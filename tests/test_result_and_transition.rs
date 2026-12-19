@@ -24,7 +24,7 @@ mod error_propagation {
 
     #[tokio::test]
     async fn test_fsm_handler_error_propagates_to_caller_and_task() {
-        let (handle, task) = ErrorPropagationFsm::spawn(());
+        let (handle, task) = ErrorPropagationFsm::spawn();
 
         assert!(matches!(
             handle.apply(ErrorPropagationFsmEvent::Start(true)).await,
@@ -39,7 +39,7 @@ mod error_propagation {
 
     #[tokio::test]
     async fn test_direct_apply_handler_error_propagates_to_caller() {
-        let mut fsm = ErrorPropagationFsm::new(());
+        let mut fsm = ErrorPropagationFsm::new();
 
         assert!(matches!(
             fsm.apply(ErrorPropagationFsmEvent::Start(true)).await,
@@ -73,7 +73,7 @@ mod dynamic_transition {
 
     #[tokio::test]
     async fn test_dynamic_transition_selects_declared_target() {
-        let (handle, task) = DynamicTransitionFsm::spawn(());
+        let (handle, task) = DynamicTransitionFsm::spawn();
 
         assert_eq!(
             handle
@@ -109,7 +109,7 @@ mod invalid_dynamic_transition {
 
     #[tokio::test]
     async fn test_dynamic_transition_rejects_undeclared_target() {
-        let (handle, task) = InvalidDynamicTransitionFsm::spawn(());
+        let (handle, task) = InvalidDynamicTransitionFsm::spawn();
         let _ = InvalidDynamicTransitionFsmState::Running;
         let _ = InvalidDynamicTransitionFsmState::Failed;
         let _ = InvalidDynamicTransitionFsmEvent::Reset;

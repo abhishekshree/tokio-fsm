@@ -1,5 +1,5 @@
 use tokio::time::{Duration, timeout};
-use tokio_fsm::{ApplyError, fsm};
+use tokio_fsm::{ApplyError, TaskError, WaitError, fsm};
 use tokio_util::sync::CancellationToken;
 
 #[fsm(initial = Idle)]
@@ -13,7 +13,7 @@ impl LifecycleFsm {
 
 #[tokio::test]
 async fn test_fsm_abort_on_drop() {
-    let (handle, task) = LifecycleFsm::spawn(());
+    let (handle, task) = LifecycleFsm::spawn();
 
     // Apply an event to ensure it's running.
     handle.apply(LifecycleFsmEvent::Tick).await.unwrap();
@@ -39,12 +39,91 @@ async fn test_fsm_abort_on_drop() {
 }
 
 #[tokio::test]
+async fn test_wait_for_state_succeeds_when_state_reached() {
+    let (handle, task) = LifecycleFsm::spawn();
+
+    let wait = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.wait_for_state(LifecycleFsmState::Running).await }
+    });
+
+    handle.apply(LifecycleFsmEvent::Tick).await.unwrap();
+    wait.await.unwrap().unwrap();
+
+    handle.shutdown();
+    assert!(task.await.is_ok());
+}
+
+#[tokio::test]
+async fn test_wait_for_state_returns_fsm_stopped_after_shutdown() {
+    let (handle, task) = LifecycleFsm::spawn();
+
+    handle.apply(LifecycleFsmEvent::Tick).await.unwrap();
+    handle
+        .wait_for_state(LifecycleFsmState::Running)
+        .await
+        .unwrap();
+
+    handle.shutdown();
+    assert!(task.await.is_ok());
+
+    // Idle is never reached again, so the wait only ends because the FSM
+    // stopped.
+    assert!(matches!(
+        handle.wait_for_state(LifecycleFsmState::Idle).await,
+        Err(WaitError::FsmStopped)
+    ));
+
+    // The last known state still matches after the FSM stopped.
+    handle
+        .wait_for_state(LifecycleFsmState::Running)
+        .await
+        .unwrap();
+}
+
+#[test]
+fn test_transition_from_state() {
+    let transition: tokio_fsm::Transition<LifecycleFsmState> = LifecycleFsmState::Running.into();
+
+    assert!(matches!(
+        transition,
+        tokio_fsm::Transition::To(LifecycleFsmState::Running)
+    ));
+}
+
+#[test]
+fn test_generated_convenience_traits() {
+    let fsm = LifecycleFsm::default();
+    assert_eq!(fsm.state(), LifecycleFsmState::Idle);
+
+    let mut states = std::collections::HashSet::new();
+    states.insert(LifecycleFsmState::Idle);
+    states.insert(LifecycleFsmState::Running);
+    assert_eq!(states.len(), 2);
+
+    assert!(format!("{fsm:?}").contains("Idle"));
+}
+
+#[tokio::test]
+async fn test_task_abort_cancels_fsm() {
+    let (_handle, task) = LifecycleFsm::spawn();
+
+    assert!(!task.is_finished());
+    task.abort();
+
+    assert!(matches!(
+        task.await,
+        Err(TaskError::Join(error)) if error.is_cancelled()
+    ));
+}
+
+#[tokio::test]
 async fn test_fsm_manual_shutdown() {
-    let (handle, task) = LifecycleFsm::spawn(());
+    let (handle, task) = LifecycleFsm::spawn();
 
     handle.shutdown();
 
-    let res = task.await;
+    let res: tokio_fsm::TaskResult<(), _> = task.await;
     assert!(res.is_ok(), "Task should return Ok on graceful shutdown");
 
     assert!(
@@ -59,7 +138,7 @@ async fn test_fsm_manual_shutdown() {
 #[tokio::test]
 async fn test_shutdown_does_not_cancel_parent_token() {
     let parent = CancellationToken::new();
-    let (handle, task) = LifecycleFsm::spawn_with_token((), parent.clone());
+    let (handle, task) = LifecycleFsm::spawn_with_token(parent.clone());
 
     handle.shutdown();
 
@@ -76,7 +155,7 @@ async fn test_shutdown_does_not_cancel_parent_token() {
 #[tokio::test]
 async fn test_parent_token_cancels_fsm() {
     let parent = CancellationToken::new();
-    let (_handle, task) = LifecycleFsm::spawn_with_token((), parent.clone());
+    let (_handle, task) = LifecycleFsm::spawn_with_token(parent.clone());
 
     parent.cancel();
 
@@ -135,6 +214,26 @@ async fn test_shutdown_cancels_long_running_handler_promptly() {
     );
 }
 
+#[tokio::test]
+async fn test_task_abort_interrupts_in_flight_apply() {
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let context = BlockingContext {
+        started_tx: Some(started_tx),
+        completed: false,
+    };
+    let (handle, task) = BlockingFsm::spawn(context);
+
+    let apply = tokio::spawn({
+        let handle = handle.clone();
+        async move { handle.apply(BlockingFsmEvent::Run).await }
+    });
+    started_rx.await.unwrap();
+
+    task.abort();
+
+    assert!(matches!(apply.await.unwrap(), Err(ApplyError::Interrupted)));
+}
+
 #[cfg(feature = "tracing")]
 #[fsm(initial = TracedIdle, tracing = true)]
 impl TracedLifecycleFsm {
@@ -148,7 +247,7 @@ impl TracedLifecycleFsm {
 #[cfg(feature = "tracing")]
 #[tokio::test]
 async fn test_tracing_enabled_fsm_runs() {
-    let (handle, task) = TracedLifecycleFsm::spawn(());
+    let (handle, task) = TracedLifecycleFsm::spawn();
 
     handle.apply(TracedLifecycleFsmEvent::Tick).await.unwrap();
     handle

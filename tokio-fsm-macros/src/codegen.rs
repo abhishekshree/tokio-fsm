@@ -12,7 +12,7 @@ pub mod structs;
 /// argument.
 // shortcut: only the literal `()` spelling is recognized, upgrade to a
 // normalized type check if unit aliases matter
-pub(crate) fn is_unit_type(ty: &Type) -> bool {
+pub fn is_unit_type(ty: &Type) -> bool {
     matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty())
 }
 

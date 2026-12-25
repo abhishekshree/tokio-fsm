@@ -82,7 +82,7 @@ impl<'a> Handler<'a> {
                     )
                 })?;
                 let dispatch =
-                    parse_transition_targets(&method.sig.output, target_names, &method.sig.ident)?;
+                    parse_transition_targets(&method.sig.output, &target_names, &method.sig.ident)?;
                 HandlerKind::Event {
                     event,
                     dispatch,
@@ -98,7 +98,7 @@ impl<'a> Handler<'a> {
 
 fn parse_transition_targets(
     output: &ReturnType,
-    target_names: Vec<syn::Ident>,
+    target_names: &[syn::Ident],
     method_name: &syn::Ident,
 ) -> syn::Result<HandlerDispatch> {
     let return_type = match output {
@@ -115,7 +115,7 @@ fn parse_transition_targets(
 
 fn parse_dispatch(
     ty: &Type,
-    target_names: Vec<syn::Ident>,
+    target_names: &[syn::Ident],
     method_name: &syn::Ident,
 ) -> syn::Result<HandlerDispatch> {
     if matches!(ty, Type::Tuple(tuple) if tuple.elems.is_empty()) {
@@ -134,7 +134,7 @@ fn parse_dispatch(
     if segment.ident == "Transition" {
         ensure_transition_state(ty)?;
         Ok(HandlerDispatch::Transition {
-            targets: target_names,
+            targets: target_names.to_vec(),
         })
     } else if segment.ident == "Result" {
         parse_result_dispatch(segment, ty, target_names, method_name)
@@ -143,11 +143,8 @@ fn parse_dispatch(
     }
 }
 
-fn single_target(
-    target_names: Vec<syn::Ident>,
-    method_name: &syn::Ident,
-) -> syn::Result<syn::Ident> {
-    match target_names.as_slice() {
+fn single_target(target_names: &[syn::Ident], method_name: &syn::Ident) -> syn::Result<syn::Ident> {
+    match target_names {
         [target] => Ok(target.clone()),
         _ => Err(Error::new_spanned(
             method_name,
@@ -166,7 +163,7 @@ fn invalid_return_type(ty: &Type) -> Error {
 fn parse_result_dispatch(
     segment: &syn::PathSegment,
     ty: &Type,
-    target_names: Vec<syn::Ident>,
+    target_names: &[syn::Ident],
     method_name: &syn::Ident,
 ) -> syn::Result<HandlerDispatch> {
     let invalid = || {
@@ -206,7 +203,7 @@ fn parse_result_dispatch(
         )
     })?;
     Ok(HandlerDispatch::ResultTransition {
-        targets: target_names,
+        targets: target_names.to_vec(),
     })
 }
 

@@ -1,5 +1,8 @@
 //! Attribute parsing for FSM macro.
 
+// Darling's helper-attribute spans are misread as control-flow expressions.
+#![allow(clippy::option_if_let_else)]
+
 use darling::{Error, FromMeta, Result};
 use syn::{Attribute, Ident, Token, bracketed, parse::ParseStream, punctuated::Punctuated};
 
@@ -22,7 +25,7 @@ pub struct FsmArgs {
     pub serde: bool,
 }
 
-fn default_channel_size() -> usize {
+const fn default_channel_size() -> usize {
     100
 }
 

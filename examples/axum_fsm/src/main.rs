@@ -38,7 +38,7 @@ impl OrderFsm {
 
     // 1. Created -> Validated
     #[on(state = Created, event = Validate, next = Validated)]
-    async fn handle_validate(&mut self) {
+    async fn handle_validate(&self) {
         tracing::info!(id = %self.context.order.id, "Validating order...");
         // Simulate validation logic
         sleep(Duration::from_millis(100)).await;
@@ -47,7 +47,7 @@ impl OrderFsm {
 
     // 2. Validated -> Charged
     #[on(state = Validated, event = Charge, next = Charged)]
-    async fn handle_charge(&mut self) {
+    async fn handle_charge(&self) {
         tracing::info!(id = %self.context.order.id, "Charging order...");
         // Simulate payment processing
         sleep(Duration::from_millis(200)).await;
@@ -56,7 +56,7 @@ impl OrderFsm {
 
     // 3. Charged -> Shipped
     #[on(state = Charged, event = Ship, next = Shipped)]
-    async fn handle_ship(&mut self) {
+    async fn handle_ship(&self) {
         tracing::info!(id = %self.context.order.id, "Shipping order...");
         // Simulate shipping logic
         sleep(Duration::from_millis(300)).await;
@@ -67,7 +67,7 @@ impl OrderFsm {
     #[on(state = Created, event = Error, next = Failed)]
     #[on(state = Validated, event = Error, next = Failed)]
     #[on(state = Charged, event = Error, next = Failed)]
-    async fn handle_error(&mut self) {
+    async fn handle_error(&self) {
         tracing::error!("Order {} failed", self.context.order.id);
     }
 }
@@ -84,9 +84,9 @@ enum AppError {
 impl IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
         let (status, message) = match self {
-            AppError::NotFound => (StatusCode::NOT_FOUND, "Order not found"),
-            AppError::FsmRejected => (StatusCode::CONFLICT, "Order FSM rejected the event"),
-            AppError::AlreadyExists => (StatusCode::CONFLICT, "Order already exists"),
+            Self::NotFound => (StatusCode::NOT_FOUND, "Order not found"),
+            Self::FsmRejected => (StatusCode::CONFLICT, "Order FSM rejected the event"),
+            Self::AlreadyExists => (StatusCode::CONFLICT, "Order already exists"),
         };
         (status, Json(json!({ "error": message }))).into_response()
     }
@@ -105,7 +105,10 @@ impl AppState {
         }
         .ok_or(AppError::NotFound)?;
 
-        handle.apply(event).await.map_err(|_| AppError::FsmRejected)?;
+        handle
+            .apply(event)
+            .await
+            .map_err(|_| AppError::FsmRejected)?;
         Ok(())
     }
 }
@@ -137,6 +140,7 @@ async fn create_order(
         return Err(AppError::AlreadyExists);
     }
     orders.insert(payload.id.clone(), (handle, task));
+    drop(orders);
 
     Ok((
         StatusCode::CREATED,
@@ -184,6 +188,7 @@ async fn get_order_status(
     let orders = state.orders.lock().await;
     let (handle, _) = orders.get(&id).ok_or(AppError::NotFound)?;
     let state = handle.state();
+    drop(orders);
     Ok((StatusCode::OK, Json(json!({ "state": state }))))
 }
 

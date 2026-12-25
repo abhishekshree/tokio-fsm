@@ -14,6 +14,9 @@ description = "Proc macro for generating Tokio async finite state machines"
 keywords = ["tokio", "async", "fsm", "state-machine", "proc-macro"]
 categories = ["asynchronous", "development-tools::procedural-macro-helpers"]
 
+[lints]
+workspace = true
+
 [lib]
 proc-macro = true
 

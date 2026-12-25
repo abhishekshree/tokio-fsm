@@ -90,13 +90,13 @@ pub fn fsm(args: TokenStream, input: TokenStream) -> TokenStream {
         Err(e) => return TokenStream::from(e.write_errors()),
     };
 
-    match generate_fsm(fsm_args, input_impl) {
+    match generate_fsm(fsm_args, &input_impl) {
         Ok(tokens) => tokens.into(),
         Err(e) => e.to_compile_error().into(),
     }
 }
 
-fn generate_fsm(args: attrs::FsmArgs, input: ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
-    let fsm = validation::FsmStructure::parse(args, &input)?;
-    Ok(codegen::generate(&fsm, &input))
+fn generate_fsm(args: attrs::FsmArgs, input: &ItemImpl) -> syn::Result<proc_macro2::TokenStream> {
+    let fsm = validation::FsmStructure::parse(args, input)?;
+    Ok(codegen::generate(&fsm, input))
 }

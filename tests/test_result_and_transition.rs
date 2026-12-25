@@ -13,7 +13,7 @@ mod error_propagation {
         type Error = HandlerError;
 
         #[on(state = Idle, event = Start, next = Running)]
-        async fn on_start(&mut self, fail: bool) -> Result<(), HandlerError> {
+        async fn on_start(&self, fail: bool) -> Result<(), HandlerError> {
             if fail {
                 return Err(HandlerError::Boom);
             }
@@ -60,7 +60,7 @@ mod dynamic_transition {
 
         #[on(state = Idle, event = Start, next = [Running, Failed])]
         async fn on_start(
-            &mut self,
+            &self,
             fail: bool,
         ) -> Result<Transition<DynamicTransitionFsmState>, Infallible> {
             if fail {
@@ -99,12 +99,12 @@ mod invalid_dynamic_transition {
         type Error = Infallible;
 
         #[on(state = Idle, event = Start, next = [Running, Failed])]
-        async fn on_start(&mut self) -> Transition<InvalidDynamicTransitionFsmState> {
+        async fn on_start(&self) -> Transition<InvalidDynamicTransitionFsmState> {
             Transition::to(InvalidDynamicTransitionFsmState::Other)
         }
 
         #[on(state = Running, event = Reset, next = Other)]
-        async fn on_reset(&mut self) {}
+        async fn on_reset(&self) {}
     }
 
     #[tokio::test]

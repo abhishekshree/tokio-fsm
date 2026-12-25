@@ -8,7 +8,7 @@ impl LifecycleFsm {
     type Error = std::convert::Infallible;
 
     #[on(state = Idle, event = Tick, next = Running)]
-    async fn on_tick(&mut self) {}
+    async fn on_tick(&self) {}
 }
 
 #[tokio::test]
@@ -241,7 +241,7 @@ impl TracedLifecycleFsm {
     type Error = std::convert::Infallible;
 
     #[on(state = TracedIdle, event = Tick, next = TracedDone)]
-    async fn on_tick(&mut self) {}
+    async fn on_tick(&self) {}
 }
 
 #[cfg(feature = "tracing")]

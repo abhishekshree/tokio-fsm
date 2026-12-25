@@ -36,12 +36,12 @@ impl WorkerFsm {
     type Error = WorkerError;
 
     #[on(state = Idle, event = Job, next = Working)]
-    async fn handle_job(&mut self, job: Job) -> Result<(), WorkerError> {
+    async fn handle_job(&self, job: Job) -> Result<(), WorkerError> {
         self.context.db.save(&job).await
     }
 
     #[on(state = Working, event = Done, next = Idle)]
-    async fn handle_done(&mut self) {}
+    async fn handle_done(&self) {}
 }
 
 #[tokio::main]

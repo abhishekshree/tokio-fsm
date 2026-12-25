@@ -1,29 +1,28 @@
 use syn::{Ident, Type};
 
 /// A discovered event in the FSM.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventSpec {
     pub name: Ident,
     pub payload: Option<Type>,
 }
 
 impl EventSpec {
-    pub fn from_parts(name: Ident, payload: Option<Type>) -> Self {
+    pub const fn from_parts(name: Ident, payload: Option<Type>) -> Self {
         Self { name, payload }
     }
 
-    pub fn name(&self) -> &Ident {
+    pub const fn name(&self) -> &Ident {
         &self.name
     }
 
-    pub fn payload_type(&self) -> Option<&Type> {
+    pub const fn payload_type(&self) -> Option<&Type> {
         self.payload.as_ref()
     }
 
     pub fn payload_description(&self) -> String {
         self.payload_type()
-            .map(|ty| quote::quote!(#ty).to_string())
-            .unwrap_or_else(|| "None".to_string())
+            .map_or_else(|| "None".to_string(), |ty| quote::quote!(#ty).to_string())
     }
 }
 

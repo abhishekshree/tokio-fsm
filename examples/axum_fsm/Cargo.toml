@@ -4,6 +4,16 @@ version = "0.3.2"
 edition = "2024"
 publish = false
 
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# Duplicate versions are introduced by external dependency trees.
+multiple_crate_versions = "allow"
+# FSM handlers are required to be async by the macro API.
+unused_async = "allow"
+
 
 [workspace]
 

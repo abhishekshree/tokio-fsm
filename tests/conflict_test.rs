@@ -12,7 +12,7 @@ mod tests {
         type Error = std::convert::Infallible;
 
         #[on(state = Idle1, event = Start, next = Running1)]
-        async fn start(&mut self) {}
+        async fn start(&self) {}
     }
 
     // FSM 2
@@ -25,7 +25,7 @@ mod tests {
         type Error = std::convert::Infallible;
 
         #[on(state = Idle2, event = Start, next = Running2)]
-        async fn start(&mut self) {}
+        async fn start(&self) {}
     }
 
     #[tokio::test]

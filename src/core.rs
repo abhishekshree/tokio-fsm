@@ -29,7 +29,7 @@ impl<T> Transition<T> {
     ///
     /// The target state must be a valid state defined within the FSM.
     #[must_use]
-    pub fn to(state: T) -> Self {
+    pub const fn to(state: T) -> Self {
         Self::To(state)
     }
 

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use syn::Ident;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GraphDiagnostic {
+pub enum GraphDiagnostic {
     UnreachableState { state: Ident },
 }
 
@@ -42,7 +42,7 @@ fn reachable_from<'a>(
 /// Validate a state machine graph for reachability.
 ///
 /// Returns a list of `GraphDiagnostic` warnings or errors.
-pub(crate) fn validate_graph(
+pub fn validate_graph(
     initial: &Ident,
     states: &[Ident],
     edges: &[(&Ident, &Ident)],
@@ -125,7 +125,7 @@ mod tests {
         let edges = owned_edges(WEBSOCKET_EDGES);
 
         let diags = validate_graph(&ident("Disconnected"), &states, &edge_refs(&edges));
-        assert!(diags.is_empty());
+        assert_eq!(diags, []);
     }
 
     #[derive(Clone, Debug)]
@@ -136,7 +136,7 @@ mod tests {
     impl quickcheck::Arbitrary for WebSocketSubgraph {
         fn arbitrary(g: &mut quickcheck::Gen) -> Self {
             let mask = u32::arbitrary(g) & ((1 << WEBSOCKET_EDGES.len()) - 1);
-            WebSocketSubgraph { mask }
+            Self { mask }
         }
     }
 

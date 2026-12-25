@@ -21,6 +21,16 @@ tracing = "0.1"
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"
 
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# Duplicate versions are introduced by external dependency trees.
+multiple_crate_versions = "allow"
+# FSM handlers are required to be async by the macro API.
+unused_async = "allow"
+
 [package]
 name = "tokio-fsm"
 version.workspace = true
@@ -38,6 +48,9 @@ categories = [
     "concurrency",
     "development-tools::procedural-macro-helpers",
 ]
+
+[lints]
+workspace = true
 
 [dependencies]
 tokio-fsm-macros = { workspace = true }

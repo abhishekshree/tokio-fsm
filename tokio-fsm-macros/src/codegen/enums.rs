@@ -32,11 +32,10 @@ pub fn render_event_enum(fsm: &FsmStructure) -> TokenStream {
         .iter()
         .map(|event| {
             let event_name = event.name();
-            if let Some(payload_type) = event.payload_type() {
-                quote! { #event_name(#payload_type), }
-            } else {
-                quote! { #event_name, }
-            }
+            event.payload_type().map_or_else(
+                || quote! { #event_name, },
+                |payload_type| quote! { #event_name(#payload_type), },
+            )
         })
         .collect();
 

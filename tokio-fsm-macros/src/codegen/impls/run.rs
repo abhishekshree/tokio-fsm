@@ -102,95 +102,13 @@ fn build_event_arms(fsm: &FsmStructure<'_>) -> Vec<TokenStream> {
         let method_name = &handler.method.sig.ident;
 
         let (payload_pattern, payload_call) = payload_binding(event);
-
-        let arm_inner = match dispatch {
-            HandlerDispatch::Unit { target } => {
-                quote! {
-                    ::tokio_fsm::__private::tokio::select! {
-                        _ = token.cancelled() => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                            return Ok(self.context);
-                            }
-                        result = self.#method_name #payload_call => result,
-                    };
-                    let state = self.__apply_transition_and_notify(#state_enum::#target, &state_tx, #event_name_str);
-                    let _ = reply.send(Ok(state));
-                }
-            }
-            HandlerDispatch::ResultUnit { target } => {
-                quote! {
-                    let result = ::tokio_fsm::__private::tokio::select! {
-                        _ = token.cancelled() => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                            return Ok(self.context);
-                        }
-                        result = self.#method_name #payload_call => result,
-                    };
-                    match result {
-                        Ok(()) => {
-                            let state = self.__apply_transition_and_notify(#state_enum::#target, &state_tx, #event_name_str);
-                            let _ = reply.send(Ok(state));
-                        }
-                        Err(error) => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
-                            return Err(error);
-                        }
-                    }
-                }
-            }
-            HandlerDispatch::Transition { targets } => {
-                let allowed_targets = allowed_targets_pattern(&state_enum, targets);
-                quote! {
-                    let transition = ::tokio_fsm::__private::tokio::select! {
-                        _ = token.cancelled() => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                            return Ok(self.context);
-                        }
-                        result = self.#method_name #payload_call => result,
-                    };
-                    let next = transition.into_state();
-                    match next {
-                        #allowed_targets => {
-                            let state = self.__apply_transition_and_notify(next, &state_tx, #event_name_str);
-                            let _ = reply.send(Ok(state));
-                        }
-                        state => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
-                        }
-                    }
-                }
-            }
-            HandlerDispatch::ResultTransition { targets } => {
-                let allowed_targets = allowed_targets_pattern(&state_enum, targets);
-                quote! {
-                    let result = ::tokio_fsm::__private::tokio::select! {
-                        _ = token.cancelled() => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
-                            return Ok(self.context);
-                        }
-                        result = self.#method_name #payload_call => result,
-                    };
-                    match result {
-                        Ok(transition) => {
-                            let next = transition.into_state();
-                            match next {
-                                #allowed_targets => {
-                                    let state = self.__apply_transition_and_notify(next, &state_tx, #event_name_str);
-                                    let _ = reply.send(Ok(state));
-                                }
-                                state => {
-                                    let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
-                                }
-                            }
-                        }
-                        Err(error) => {
-                            let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
-                            return Err(error);
-                        }
-                    }
-                }
-            }
-        };
+        let arm_inner = build_dispatch_body(
+            dispatch,
+            &state_enum,
+            method_name,
+            &payload_call,
+            &event_name_str,
+        );
 
         for source_state in source_states {
             arms.push(quote! {
@@ -202,4 +120,101 @@ fn build_event_arms(fsm: &FsmStructure<'_>) -> Vec<TokenStream> {
     }
 
     arms
+}
+
+fn build_dispatch_body(
+    dispatch: &HandlerDispatch,
+    state_enum: &syn::Ident,
+    method_name: &syn::Ident,
+    payload_call: &TokenStream,
+    event_name_str: &str,
+) -> TokenStream {
+    match dispatch {
+        HandlerDispatch::Unit { target } => {
+            quote! {
+                ::tokio_fsm::__private::tokio::select! {
+                    _ = token.cancelled() => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                        return Ok(self.context);
+                        }
+                    result = self.#method_name #payload_call => result,
+                };
+                let state = self.__apply_transition_and_notify(#state_enum::#target, &state_tx, #event_name_str);
+                let _ = reply.send(Ok(state));
+            }
+        }
+        HandlerDispatch::ResultUnit { target } => {
+            quote! {
+                let result = ::tokio_fsm::__private::tokio::select! {
+                    _ = token.cancelled() => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                        return Ok(self.context);
+                    }
+                    result = self.#method_name #payload_call => result,
+                };
+                match result {
+                    Ok(()) => {
+                        let state = self.__apply_transition_and_notify(#state_enum::#target, &state_tx, #event_name_str);
+                        let _ = reply.send(Ok(state));
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        HandlerDispatch::Transition { targets } => {
+            let allowed_targets = allowed_targets_pattern(state_enum, targets);
+            quote! {
+                let transition = ::tokio_fsm::__private::tokio::select! {
+                    _ = token.cancelled() => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                        return Ok(self.context);
+                    }
+                    result = self.#method_name #payload_call => result,
+                };
+                let next = transition.into_state();
+                match next {
+                    #allowed_targets => {
+                        let state = self.__apply_transition_and_notify(next, &state_tx, #event_name_str);
+                        let _ = reply.send(Ok(state));
+                    }
+                    state => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
+                    }
+                }
+            }
+        }
+        HandlerDispatch::ResultTransition { targets } => {
+            let allowed_targets = allowed_targets_pattern(state_enum, targets);
+            quote! {
+                let result = ::tokio_fsm::__private::tokio::select! {
+                    _ = token.cancelled() => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::Interrupted));
+                        return Ok(self.context);
+                    }
+                    result = self.#method_name #payload_call => result,
+                };
+                match result {
+                    Ok(transition) => {
+                        let next = transition.into_state();
+                        match next {
+                            #allowed_targets => {
+                                let state = self.__apply_transition_and_notify(next, &state_tx, #event_name_str);
+                                let _ = reply.send(Ok(state));
+                            }
+                            state => {
+                                let _ = reply.send(Err(::tokio_fsm::ApplyError::InvalidTransition { state }));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        let _ = reply.send(Err(::tokio_fsm::ApplyError::HandlerFailed(error.clone())));
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
 }

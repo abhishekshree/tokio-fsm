@@ -120,7 +120,7 @@ async fn test_apply_rejects_unhandled_event() {
     handle.shutdown();
     let final_context = task.await.unwrap();
     assert_eq!(final_context.transition_count, 0);
-    assert!(final_context.job_data.is_empty());
+    assert_eq!(final_context.job_data, Vec::<String>::new());
 }
 
 #[tokio::test]

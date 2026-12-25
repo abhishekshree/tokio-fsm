@@ -104,10 +104,7 @@ impl FsmStructure<'_> {
             }
         }
 
-        match errors {
-            Some(error) => Err(error),
-            None => Ok(edges),
-        }
+        errors.map_or(Ok(edges), Err)
     }
 
     fn graph_diagnostic_to_error(&self, diagnostic: GraphDiagnostic) -> syn::Error {
@@ -142,7 +139,7 @@ mod tests {
     #[test]
     fn test_valid_fsm_passes_validation() {
         let input: syn::ItemImpl = parse_str(
-            r#"
+            r"
             impl MyFsm {
                 type Context = ();
                 type Error = ();
@@ -153,7 +150,7 @@ mod tests {
                 #[on(state = Running, event = Stop, next = Idle)]
                 async fn on_stop(&mut self) {}
             }
-        "#,
+        ",
         )
         .unwrap();
 
@@ -164,7 +161,7 @@ mod tests {
     #[test]
     fn test_duplicate_handlers_fails_validation() {
         let input: syn::ItemImpl = parse_str(
-            r#"
+            r"
             impl MyFsm {
                 type Context = ();
                 type Error = ();
@@ -175,7 +172,7 @@ mod tests {
                 #[on(state = Idle, event = Start, next = Running)]
                 async fn on_start_dup(&mut self) {}
             }
-        "#,
+        ",
         )
         .unwrap();
 
@@ -188,7 +185,7 @@ mod tests {
     #[test]
     fn test_all_missing_target_states_are_reported() {
         let input: syn::ItemImpl = parse_str(
-            r#"
+            r"
             impl MyFsm {
                 type Context = ();
                 type Error = ();
@@ -199,7 +196,7 @@ mod tests {
                 #[on(state = Idle, event = Stop, next = Stopped)]
                 async fn on_stop(&mut self) {}
             }
-        "#,
+        ",
         )
         .unwrap();
 
@@ -224,7 +221,7 @@ mod tests {
     #[test]
     fn test_unreachable_state_fails_validation() {
         let input: syn::ItemImpl = parse_str(
-            r#"
+            r"
             impl MyFsm {
                 type Context = ();
                 type Error = ();
@@ -235,7 +232,7 @@ mod tests {
                 #[on(state = Unreachable, event = Stop, next = Idle)]
                 async fn on_stop(&mut self) {}
             }
-        "#,
+        ",
         )
         .unwrap();
 

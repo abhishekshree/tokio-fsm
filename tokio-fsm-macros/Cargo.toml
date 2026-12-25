@@ -3,30 +3,29 @@ name = "tokio-fsm-macros"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-authors.workspace = true
-repository.workspace = true
 documentation = "https://docs.rs/tokio-fsm-macros"
-publish = true
 readme = "../README.md"
+repository.workspace = true
+license.workspace = true
+publish = true
 
 description = "Proc macro for generating Tokio async finite state machines"
-keywords = ["tokio", "async", "fsm", "state-machine", "proc-macro"]
+keywords = ["async", "fsm", "proc-macro", "state-machine", "tokio"]
 categories = ["asynchronous", "development-tools::procedural-macro-helpers"]
-
-[lints]
-workspace = true
 
 [lib]
 proc-macro = true
 
 [dependencies]
+darling = "0.20"
 proc-macro2 = "1.0"
 quote = "1.0.45"
 syn = { version = "2.0.117", features = ["full"] }
-darling = "0.20"
 
 [dev-dependencies]
 quickcheck = "1"
-trybuild = "1.0"
 tokio-fsm = { path = ".." }
+trybuild = "1.0"
+
+[lints]
+workspace = true

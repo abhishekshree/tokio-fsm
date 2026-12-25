@@ -1,72 +1,70 @@
-[workspace]
-members = [".", "tokio-fsm-macros"]
-exclude = ["examples/axum_fsm"]
-resolver = "2"
-
-[workspace.package]
-version = "0.4.1"
-edition = "2024"
-rust-version = "1.101"
-license = "MIT"
-authors = ["Abhishek Shree <abhishek.shree@outlook.com>"]
-repository = "https://github.com/abhishekshree/tokio-fsm"
-readme = "README.md"
-
-[workspace.dependencies]
-tokio-fsm-macros = { version = "0.4.1", path = "tokio-fsm-macros" }
-
-tokio = { version = "1.52", features = ["sync", "rt", "time", "macros"] }
-tokio-util = { version = "0.7", features = ["rt"] }
-tracing = "0.1"
-serde = { version = "1.0", features = ["derive"] }
-thiserror = "2.0"
-
-[workspace.lints.clippy]
-all = { level = "warn", priority = -1 }
-pedantic = { level = "warn", priority = -1 }
-nursery = { level = "warn", priority = -1 }
-cargo = { level = "warn", priority = -1 }
-# Duplicate versions are introduced by external dependency trees.
-multiple_crate_versions = "allow"
-# FSM handlers are required to be async by the macro API.
-unused_async = "allow"
-
 [package]
 name = "tokio-fsm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
-authors.workspace = true
-repository.workspace = true
 readme.workspace = true
+repository.workspace = true
+license.workspace = true
 
 description = "Compile-time generated Tokio async finite state machines with explicit Rust behavior"
-keywords = ["tokio", "async", "fsm", "state-machine", "proc-macro"]
+keywords = ["async", "fsm", "proc-macro", "state-machine", "tokio"]
 categories = [
-    "asynchronous",
-    "concurrency",
-    "development-tools::procedural-macro-helpers",
+  "asynchronous",
+  "concurrency",
+  "development-tools::procedural-macro-helpers",
 ]
+
+[features]
+default = []
+serde = ["dep:serde"]
+tracing = ["dep:tracing"]
+
+[dependencies]
+serde = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-fsm-macros = { workspace = true }
+tokio-util = { workspace = true }
+tracing = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full", "test-util"] }
 
 [lints]
 workspace = true
 
-[dependencies]
-tokio-fsm-macros = { workspace = true }
-tokio = { workspace = true }
-tokio-util = { workspace = true }
-tracing = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
-thiserror = { workspace = true }
+[workspace]
+resolver = "2"
+members = [".", "tokio-fsm-macros"]
+exclude = ["examples/axum_fsm"]
 
-[features]
-default = []
-tracing = ["dep:tracing"]
-serde = ["dep:serde"]
+[workspace.package]
+version = "0.4.1"
+edition = "2024"
+rust-version = "1.101"
+readme = "README.md"
+repository = "https://github.com/abhishekshree/tokio-fsm"
+license = "MIT"
 
-[dev-dependencies]
-tokio = { workspace = true, features = ["full", "test-util"] }
+[workspace.dependencies]
+tokio-fsm-macros = { path = "tokio-fsm-macros", version = "0.4.1" }
+
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+tokio = { version = "1.52", features = ["macros", "rt", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+# Duplicate versions are introduced by external dependency trees.
+multiple_crate_versions = "allow"
+nursery = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# FSM handlers are required to be async by the macro API.
+unused_async = "allow"
 
 [workspace.metadata.release]
 # versioning
